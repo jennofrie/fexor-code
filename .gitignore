@@ -21,6 +21,7 @@ tmp/
 
 # local agent / tooling state — not for the public repo
 .claude/
+.run/
 .antigravitycli/
 supabase/
 output/

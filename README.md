@@ -44,7 +44,7 @@ A clean, buildable fork of Anthropic's [Claude Code](https://docs.anthropic.com/
 
 ## 🆕 2.1.312 integration — 2026-10-29
 
-Fexor now reports **2.1.312**, matching the installed official Claude Code. Token/context harness ports from upstream 2.1.310–2.1.312 are in this tree (dense-text PTL retry, compact-and-continue on extra-usage 1M, empty-summary retry, subagent `autoCompactWindow` min, short prompt for unknown model IDs, MCP elicitation no-repeat, time-based microcompact on by default). Denial-path changes stay out.
+Fexor now reports **2.1.312**, matching the installed official Claude Code. Token/context harness ports from upstream 2.1.310–2.1.312 are in this tree (dense-text PTL retry, compact-and-continue on extra-usage 1M, empty-summary retry, subagent `autoCompactWindow` min, short prompt for unknown model IDs, MCP elicitation no-repeat, time-based microcompact off by default). Denial-path changes stay out.
 
 Two additional harness-efficiency features ship in this pass:
 

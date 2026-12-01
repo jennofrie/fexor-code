@@ -8,7 +8,8 @@
 # Usage:
 #   ./launch-grok.sh
 #   ./launch-grok.sh -p "explain this repo"
-#   GROK_MODEL=grok-4.3 ./launch-grok.sh --model grok-4.3
+#   GROK_MODEL=grok-4.6 ./launch-grok.sh --model grok-4.6
+#   GROK_MAX_OUTPUT_TOKENS=200000 ./launch-grok.sh   # long-form generation
 #   FEXOR_GROK_SHOW_CONFIG=1 ./launch-grok.sh
 #
 # First-time OAuth (if no key and no Grok session):
@@ -19,7 +20,7 @@
 # Do NOT set CLAUDE_CODE_USE_OPENAI here — that routes to the Codex/ChatGPT
 # adapter, not api.x.ai.
 
-export CLAUDE_CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.fexor-code-grok}"
+export CLAUDE_CONFIG_DIR="${FEXOR_GROK_CONFIG_DIR:-$HOME/.fexor-code-grok}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 # Isolate from other launchers and repo-local Anthropic/gateway defaults.
@@ -288,35 +289,44 @@ unset GROK_API_KEY
 # firstParty path: Anthropic Messages → https://api.x.ai/v1/messages
 export ANTHROPIC_BASE_URL="${GROK_BASE_URL:-${ANTHROPIC_BASE_URL:-https://api.x.ai}}"
 
-DEFAULT_GROK_MODEL="${GROK_MODEL:-grok-4.5}"
-FAST_GROK_MODEL="${GROK_FAST_MODEL:-grok-4.3}"
+DEFAULT_GROK_MODEL="${GROK_MODEL:-grok-4.7}"
+FAST_GROK_MODEL="${GROK_FAST_MODEL:-grok-4.6}"
+GROK_EFFORT="${GROK_EFFORT:-high}"
 SELECTED_GROK_MODEL="$(selected_model "$DEFAULT_GROK_MODEL" "$@")"
 
 export ANTHROPIC_MODEL="$SELECTED_GROK_MODEL"
 export ANTHROPIC_DEFAULT_OPUS_MODEL="${ANTHROPIC_DEFAULT_OPUS_MODEL:-$DEFAULT_GROK_MODEL}"
 export ANTHROPIC_DEFAULT_SONNET_MODEL="${ANTHROPIC_DEFAULT_SONNET_MODEL:-$SELECTED_GROK_MODEL}"
 export ANTHROPIC_DEFAULT_HAIKU_MODEL="${ANTHROPIC_DEFAULT_HAIKU_MODEL:-$FAST_GROK_MODEL}"
-export ANTHROPIC_DEFAULT_OPUS_MODEL_NAME="${ANTHROPIC_DEFAULT_OPUS_MODEL_NAME:-Grok 4.5}"
+export ANTHROPIC_DEFAULT_OPUS_MODEL_NAME="${ANTHROPIC_DEFAULT_OPUS_MODEL_NAME:-Grok 4.7}"
 export ANTHROPIC_DEFAULT_SONNET_MODEL_NAME="${ANTHROPIC_DEFAULT_SONNET_MODEL_NAME:-Grok}"
-export ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME="${ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME:-Grok 4.3}"
+export ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME="${ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME:-Grok 4.6}"
 export ANTHROPIC_DEFAULT_OPUS_MODEL_DESCRIPTION="xAI Grok via Anthropic-compatible API"
 export ANTHROPIC_DEFAULT_SONNET_MODEL_DESCRIPTION="xAI Grok via Anthropic-compatible API"
 export ANTHROPIC_DEFAULT_HAIKU_MODEL_DESCRIPTION="xAI Grok (faster tier) via Anthropic-compatible API"
 export CLAUDE_CODE_SUBAGENT_MODEL="${GROK_SUBAGENT_MODEL:-$SELECTED_GROK_MODEL}"
 
-# Client-side context budget (not sent to the API). grok-4.5 docs list 500k.
-export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-500000}"
-export CLAUDE_CODE_MAX_OUTPUT_TOKENS="${CLAUDE_CODE_MAX_OUTPUT_TOKENS:-${GROK_MAX_OUTPUT_TOKENS:-64000}}"
+# Grok 4.6/4.7: 500K shared context window. Default output is 64K so the
+# input budget stays large; set GROK_MAX_OUTPUT_TOKENS=200000 for long-form
+# generation. Auto-compact reserves the output ceiling out of the 500K window.
+# Grok_* overrides win; inherited Claude/DeepSeek limits do not.
+GROK_MAX_CONTEXT_TOKENS="${GROK_MAX_CONTEXT_TOKENS:-500000}"
+GROK_MAX_OUTPUT_TOKENS="${GROK_MAX_OUTPUT_TOKENS:-64000}"
+GROK_AUTO_COMPACT_WINDOW="${GROK_AUTO_COMPACT_WINDOW:-$((GROK_MAX_CONTEXT_TOKENS - GROK_MAX_OUTPUT_TOKENS))}"
+export CLAUDE_CODE_MAX_CONTEXT_TOKENS="$GROK_MAX_CONTEXT_TOKENS"
+export CLAUDE_CODE_MAX_OUTPUT_TOKENS="$GROK_MAX_OUTPUT_TOKENS"
+export CLAUDE_CODE_AUTO_COMPACT_WINDOW="$GROK_AUTO_COMPACT_WINDOW"
+export CLAUDE_CODE_EFFORT_LEVEL="${GROK_EFFORT:-high}"
 export API_TIMEOUT_MS="${API_TIMEOUT_MS:-600000}"
 
 # Unknown models default to firstParty heuristics; strip Anthropic-only extras.
 export CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS="${CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS:-1}"
 export DISABLE_INTERLEAVED_THINKING="${DISABLE_INTERLEAVED_THINKING:-1}"
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-1}"
-# xAI's Anthropic-compatible stream reuses content_block index 0 for thinking
-# then text, which trips fexor's stream assembler ("Content block not found").
-# Keep non-streaming fallback ENABLED so requests recover automatically.
-# Override with CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1 only for debugging.
+# xAI's Anthropic-compatible streaming endpoint multiplexes parallel tool
+# calls into one tool_use block and omits delta indices. Force the
+# non-streaming path, which returns separate, valid tool_use blocks.
+export CLAUDE_CODE_FORCE_NONSTREAMING_REQUESTS="${CLAUDE_CODE_FORCE_NONSTREAMING_REQUESTS:-1}"
 export CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK="${CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK:-0}"
 
 # Lock /model picker options in this isolated config.
@@ -328,15 +338,15 @@ fast = sys.argv[3]
 options = [
     {
         "value": flagship,
-        "label": "Grok 4.5",
-        "description": "xAI Grok 4.5 via Anthropic-compatible API",
-        "descriptionForModel": "xAI Grok 4.5 via Anthropic-compatible API",
+        "label": "Grok 4.7",
+        "description": "xAI Grok 4.7 via Anthropic-compatible API · 500K context / 64K output default",
+        "descriptionForModel": "xAI Grok 4.7 via Anthropic-compatible API",
     },
     {
         "value": fast,
-        "label": "Grok 4.3",
-        "description": "xAI Grok 4.3 via Anthropic-compatible API",
-        "descriptionForModel": "xAI Grok 4.3 via Anthropic-compatible API",
+        "label": "Grok 4.6",
+        "description": "xAI Grok 4.6 via Anthropic-compatible API · 500K context / 64K output default",
+        "descriptionForModel": "xAI Grok 4.6 via Anthropic-compatible API",
     },
 ]
 cj = base / ".claude.json"
@@ -365,6 +375,10 @@ if [[ "${FEXOR_GROK_SHOW_CONFIG:-0}" = "1" ]]; then
     print -r -- "  ANTHROPIC_MODEL=$ANTHROPIC_MODEL"
     print -r -- "  CLAUDE_CODE_SUBAGENT_MODEL=$CLAUDE_CODE_SUBAGENT_MODEL"
     print -r -- "  CLAUDE_CODE_MAX_CONTEXT_TOKENS=$CLAUDE_CODE_MAX_CONTEXT_TOKENS"
+    print -r -- "  CLAUDE_CODE_MAX_OUTPUT_TOKENS=$CLAUDE_CODE_MAX_OUTPUT_TOKENS"
+    print -r -- "  CLAUDE_CODE_AUTO_COMPACT_WINDOW=$CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+    print -r -- "  CLAUDE_CODE_EFFORT_LEVEL=$CLAUDE_CODE_EFFORT_LEVEL"
+    print -r -- "  CLAUDE_CODE_FORCE_NONSTREAMING_REQUESTS=$CLAUDE_CODE_FORCE_NONSTREAMING_REQUESTS"
     print -r -- "  CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR"
     print -r -- "  CLAUDE_CODE_USE_OPENAI=${CLAUDE_CODE_USE_OPENAI:-<unset>}"
   } >&2
@@ -375,6 +389,9 @@ fi
 args=()
 if ! has_arg "--model" "$@"; then
   args+=(--model "$SELECTED_GROK_MODEL")
+fi
+if ! has_arg "--effort" "$@"; then
+  args+=(--effort "$GROK_EFFORT")
 fi
 # shellcheck disable=SC1091
 source "$SCRIPT_DIR/scripts/fexor-append-autonomy.inc.sh"

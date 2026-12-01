@@ -102,3 +102,25 @@ describe("DeepSeek V4 output windows", () => {
     });
   });
 });
+
+describe("Grok 4.6/4.7 output windows", () => {
+  test("allows the 200K output maximum for Grok 4.6 and 4.7", () => {
+    expect(getModelMaxOutputTokens("grok-4.6")).toEqual({
+      default: 64_000,
+      upperLimit: 200_000,
+    });
+    expect(getModelMaxOutputTokens("grok-4.7")).toEqual({
+      default: 64_000,
+      upperLimit: 200_000,
+    });
+  });
+});
+
+describe("Kimi K3.1 Pro output window", () => {
+  test("allows Moonshot's 131072 default", () => {
+    expect(getModelMaxOutputTokens("kimi-k3.1-pro-abliterated")).toEqual({
+      default: 64_000,
+      upperLimit: 131_072,
+    });
+  });
+});

@@ -244,6 +244,14 @@ export function getModelMaxOutputTokens(model: string): {
   } else if (m.includes("3-7-sonnet")) {
     defaultTokens = 32_000;
     upperLimit = 64_000;
+  } else if (m.includes("grok-4.6") || m.includes("grok-4.7")) {
+    // xAI Grok 4.6/4.7: 500K context, 200K max output per partner docs.
+    defaultTokens = 64_000;
+    upperLimit = 200_000;
+  } else if (m.includes("kimi-k3.1-pro")) {
+    // Moonshot: max_completion_tokens defaults to 131072 for K3.1 Pro.
+    defaultTokens = 64_000;
+    upperLimit = 131_072;
   } else {
     defaultTokens = MAX_OUTPUT_TOKENS_DEFAULT;
     upperLimit = MAX_OUTPUT_TOKENS_UPPER_LIMIT;

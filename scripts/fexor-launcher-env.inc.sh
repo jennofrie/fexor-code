@@ -8,3 +8,12 @@ export CLAUDE_CODE_AUTO_MODE_SERVER="${CLAUDE_CODE_AUTO_MODE_SERVER:-0}"
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-1}"
 export CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS="${CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS:-20}"
 export CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION="${CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION:-200}"
+
+# Third-party gateways (Refuseless, DeepSeek, GLM, ...) cache by exact prompt
+# prefix. The billing-header block carries cch=<hash of the request body>, so
+# it changes every request and wipes the cache from token 0. Drop it unless
+# talking to api.anthropic.com. Override with CLAUDE_CODE_ATTRIBUTION_HEADER=1.
+case "${ANTHROPIC_BASE_URL:-}" in
+  ""|https://api.anthropic.com*) ;;
+  *) export CLAUDE_CODE_ATTRIBUTION_HEADER="${CLAUDE_CODE_ATTRIBUTION_HEADER:-0}" ;;
+esac

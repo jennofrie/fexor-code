@@ -7,6 +7,20 @@ Claude Code snapshot version, currently `2.1.312`).
 
 ## [Unreleased]
 
+### Fixed — prompt-cache rebuilds on prefix-caching gateways (2026-12-01)
+
+- Drop the per-request `cch=` billing header for every base URL except `api.anthropic.com`.
+- Keep attachments in the transcript so `--resume`/`--continue` send the same prefix.
+- Turn time-based microcompact off: its clear lasted one turn, so an idle gap rebuilt the prompt twice.
+- `launch-refuseless.sh` no longer writes effort or model to the shared `settings.json` env, which changed the effort of sessions already running.
+- `launch-deepseek.sh` and `launch-abliteration.sh` honour `--effort`; the env default used to override it.
+
+### Added — launchers and providers (2026-12-01)
+
+- `launch-refuseless.sh`, `launch-abliteration.sh`, and the local DSML tool-call repair proxy.
+- Kimi K3.1 Pro follows Moonshot's Claude Code setup: effort high, 1048576 context and compact window, 131072 output.
+- Grok 4.6/4.7 defaults with a 200K output limit and a forced non-streaming path.
+
 ### Changed — repository consolidation (2026-10-29)
 
 - The primary `Desktop/Github/fexor-code` checkout is now the single live tree on `main`; the legacy pre-2.1.310 WIP is preserved on the local `backup/legacy-wip-20261029` branch and is not part of `main`.
@@ -25,7 +39,7 @@ Claude Code snapshot version, currently `2.1.312`).
 - After a prompt-too-long compact failure, drop dense tool-result blobs (base64, data URIs, large SVG) before peeling history groups.
 - If a compaction reply has no summary, retry the summary request once before replacing history.
 - Standard-context “Extra usage is required for 1M context” errors compact-and-continue instead of killing the turn.
-- Time-based microcompact is on by default (clears old tool results after a 60-minute gap). Works for third-party models; does not use Anthropic cache_edits.
+- Time-based microcompact was on by default, now off (see above; clears old tool results after a 60-minute gap). Works for third-party models; does not use Anthropic cache_edits.
 - Subagent `autoCompactWindow` frontmatter / `--agents` JSON field lowers the parent auto-compact window and never raises it.
 - Unrecognized / custom model IDs use a short system prompt. Set `CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT=0` to keep the full prompt.
 - Non-interactive MCP elicitation timeouts tell the model no answer came and not to repeat the call.

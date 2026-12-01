@@ -39,6 +39,15 @@ DEEPSEEK_PRO_MAIN="deepseek-v4-pro[1m]"
 DEEPSEEK_PRO_BARE="deepseek-v4-pro"
 DEEPSEEK_PRO_NAME="DeepSeek V4 Pro"
 
+# macOS stat -f reports the key file mode; GNU stat -c on Linux.
+file_mode() {
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    stat -f '%OLp' "$1" 2>/dev/null || true
+  else
+    stat -c '%a' "$1" 2>/dev/null || true
+  fi
+}
+
 has_arg() {
   local needle="$1"
   shift
@@ -84,13 +93,13 @@ normalize_deepseek_thinking() {
 
 if [[ -f "$SCRIPT_DIR/.env.deepseek" ]]; then
   source "$SCRIPT_DIR/.env.deepseek"
-elif [[ -f "$SCRIPT_DIR/../fexor-code/.env.deepseek" ]]; then
-  source "$SCRIPT_DIR/../fexor-code/.env.deepseek"
+elif [[ -f "$SCRIPT_DIR/../fexor-code-main/.env.deepseek" ]]; then
+  source "$SCRIPT_DIR/../fexor-code-main/.env.deepseek"
 fi
 if [[ -z "${ANTHROPIC_AUTH_TOKEN:-}" && -z "${DEEPSEEK_API_KEY:-}" ]]; then
   _ds_keyfile="${DEEPSEEK_API_KEY_FILE:-$HOME/.config/fexor-code/deepseek_api_key}"
   if [[ -f "$_ds_keyfile" && ! -L "$_ds_keyfile" ]]; then
-    _ds_mode="$(stat -c '%a' "$_ds_keyfile" 2>/dev/null || true)"
+    _ds_mode="$(file_mode "$_ds_keyfile")"
     if [[ "$_ds_mode" == "600" ]]; then
       ANTHROPIC_AUTH_TOKEN="$(head -n1 "$_ds_keyfile" | tr -d '[:space:]')"
     fi
@@ -100,8 +109,46 @@ if [[ -z "${ANTHROPIC_AUTH_TOKEN:-}" && -n "${DEEPSEEK_API_KEY:-}" ]]; then
   ANTHROPIC_AUTH_TOKEN="$DEEPSEEK_API_KEY"
 fi
 export ANTHROPIC_AUTH_TOKEN
-export ANTHROPIC_BASE_URL="https://api.deepseek.com/anthropic"
 unset ANTHROPIC_API_KEY
+
+# The deepseek models occasionally return a DSML tool call as plain text.
+# The proxy below repairs that into a real tool_use block (and re-emits SSE).
+# Set DEEPSEEK_USE_PROXY=0 to talk to the upstream directly.
+UPSTREAM_BASE="${DEEPSEEK_BASE_URL:-https://api.deepseek.com/anthropic}"
+PROXY_PORT="${DEEPSEEK_PROXY_PORT:-8789}"
+PROXY_URL="http://127.0.0.1:${PROXY_PORT}"
+USE_PROXY="${DEEPSEEK_USE_PROXY:-1}"
+if [[ "$USE_PROXY" == "1" ]]; then
+  if [[ ! -f "$SCRIPT_DIR/refuseless-anthropic-proxy.py" ]]; then
+    print -r -- "[launch-deepseek] ERROR: $SCRIPT_DIR/refuseless-anthropic-proxy.py is missing." >&2
+    exit 1
+  fi
+  mkdir -p "$CLAUDE_CONFIG_DIR"
+  if ! curl -fsS --max-time 1 "$PROXY_URL/health" >/dev/null 2>&1; then
+    nohup python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
+      python3 "$SCRIPT_DIR/refuseless-anthropic-proxy.py" \
+      --port "$PROXY_PORT" \
+      --upstream "$UPSTREAM_BASE" \
+      --key-file "$HOME/.config/fexor-code/deepseek_api_key" \
+      --log "$CLAUDE_CONFIG_DIR/dsml-proxy.log" \
+      >"$CLAUDE_CONFIG_DIR/dsml-proxy.out" 2>&1 </dev/null &
+    for _i in {1..50}; do
+      curl -fsS --max-time 1 "$PROXY_URL/health" >/dev/null 2>&1 && break
+      sleep 0.1
+    done
+    if ! curl -fsS --max-time 1 "$PROXY_URL/health" >/dev/null 2>&1; then
+      print -r -- "[launch-deepseek] ERROR: DSML repair proxy failed to start; see $CLAUDE_CONFIG_DIR/dsml-proxy.out" >&2
+      exit 1
+    fi
+  fi
+  export ANTHROPIC_BASE_URL="$PROXY_URL"
+  # WebSearch finds DeepSeek's Search API from the base URL; behind the proxy
+  # that is 127.0.0.1, so it fell back to Anthropic's server-side search tool,
+  # which DeepSeek does not run. Point search at the real host explicitly.
+  export DEEPSEEK_SEARCH_BASE_URL="${DEEPSEEK_SEARCH_BASE_URL:-${UPSTREAM_BASE%/anthropic}}"
+else
+  export ANTHROPIC_BASE_URL="$UPSTREAM_BASE"
+fi
 
 FAMILY="$(selected_family "$@")"
 if [[ "$FAMILY" == pro ]]; then
@@ -137,7 +184,10 @@ export ANTHROPIC_DEFAULT_OPUS_MODEL_SUPPORTED_CAPABILITIES="thinking,effort,max_
 export ANTHROPIC_DEFAULT_SONNET_MODEL_SUPPORTED_CAPABILITIES="thinking,effort,max_effort"
 export ANTHROPIC_DEFAULT_HAIKU_MODEL_SUPPORTED_CAPABILITIES="thinking,effort,max_effort"
 export CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING=1
-export MAX_THINKING_TOKENS=16000
+# Thinking is emitted ahead of any text (interleaving is disabled), so a tight
+# output cap starves the answer into a thinking-only turn. Keep headroom high.
+export MAX_THINKING_TOKENS=32000
+export CLAUDE_CODE_MAX_OUTPUT_TOKENS="${CLAUDE_CODE_MAX_OUTPUT_TOKENS:-64000}"
 
 export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-1048576}"
 export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-786432}"
@@ -202,6 +252,18 @@ args=()
 if ! has_arg "--model" "$@"; then
   args+=(--model "$SELECTED_MAIN")
 fi
+# The env value outranks --effort inside the CLI, so an explicit --effort has to
+# set it too or it is silently ignored.
+i=1
+while (( i <= $# )); do
+  arg="${@[$i]}"
+  if [[ "$arg" == "--effort="* ]]; then
+    CLAUDE_CODE_EFFORT_LEVEL="${arg#--effort=}"
+  elif [[ "$arg" == "--effort" && $i -lt $# ]]; then
+    CLAUDE_CODE_EFFORT_LEVEL="${@[$((i + 1))]}"
+  fi
+  (( i++ ))
+done
 export CLAUDE_CODE_EFFORT_LEVEL="${CLAUDE_CODE_EFFORT_LEVEL:-$DEFAULT_EFFORT}"
 if ! has_arg "--effort" "$@"; then
   args+=(--effort "$CLAUDE_CODE_EFFORT_LEVEL")
