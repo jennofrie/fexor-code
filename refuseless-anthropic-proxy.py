@@ -33,10 +33,13 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
+import http.client
 import json
 import os
 import re
+import socket
 import sys
 import threading
 import time
@@ -465,9 +468,27 @@ class ProxyConfig:
     key_file: str | None = None
     log_path: str | None = None
     nudge: bool = True
+    # Longer than the harness's API_TIMEOUT_MS (50 min), so the proxy never
+    # abandons a provider call that is still running and billing.
+    upstream_timeout: float = 7200.0
+    dedup: bool = True
+    dedup_ttl: float = 600.0
 
 
 CONFIG = ProxyConfig()
+
+# Upstream failures where the provider may already have run (and billed) the
+# request. The harness obeys x-should-retry: false, so it does not resend.
+NO_RETRY_UPSTREAM_STATUSES = {504, 524}
+# Failures before the request reached the provider: nothing billed, retry is safe.
+SAFE_TO_RETRY_ERRORS = (ConnectionRefusedError, socket.gaierror)
+DEDUP_MAX_COMPLETED = 32
+
+Result = tuple[int, bytes, str, dict[str, str]]
+
+
+def _error_body(message: str) -> bytes:
+    return json.dumps({"type": "error", "error": {"type": "api_error", "message": message}}).encode()
 
 
 def _read_key() -> str:
@@ -483,7 +504,7 @@ def _upstream_url(path: str) -> str:
     return CONFIG.upstream.rstrip("/") + path
 
 
-def _forward(path: str, body: bytes, headers: dict[str, str]) -> tuple[int, bytes, str]:
+def _forward(path: str, body: bytes, headers: dict[str, str]) -> Result:
     fwd = {
         k: v
         for k, v in headers.items()
@@ -504,13 +525,89 @@ def _forward(path: str, body: bytes, headers: dict[str, str]) -> tuple[int, byte
     fwd.setdefault("content-type", "application/json")
     req = Request(_upstream_url(path), data=body, headers=fwd, method="POST")
     try:
-        with urlopen(req, timeout=1800) as resp:
-            return resp.status, resp.read(), resp.headers.get("content-type", "application/json")
+        with urlopen(req, timeout=CONFIG.upstream_timeout) as resp:
+            return resp.status, resp.read(), resp.headers.get("content-type", "application/json"), {}
     except HTTPError as exc:
-        return exc.code, exc.read(), exc.headers.get("content-type", "application/json")
-    except (URLError, OSError) as exc:  # incl. read timeouts and upstream resets
-        status = 504 if isinstance(exc, TimeoutError) else 502
-        return status, json.dumps({"type": "error", "error": {"type": "api_error", "message": f"proxy: {exc}"}}).encode(), "application/json"
+        hdrs = exc.headers
+        extra = {k: hdrs[k] for k in ("retry-after", "x-should-retry") if hdrs and hdrs.get(k)}
+        if exc.code in NO_RETRY_UPSTREAM_STATUSES:
+            extra["x-should-retry"] = "false"
+        ctype = hdrs.get("content-type", "application/json") if hdrs else "application/json"
+        return exc.code, exc.read(), ctype, extra
+    except (URLError, OSError, http.client.HTTPException) as exc:
+        reason = exc.reason if isinstance(exc, URLError) else exc
+        if isinstance(reason, SAFE_TO_RETRY_ERRORS):
+            return 502, _error_body(f"proxy: upstream unreachable: {reason}"), "application/json", {}
+        # Timeout or reset after the request was sent: the provider may still
+        # be running it, so tell the harness not to resend.
+        status = 504 if isinstance(reason, TimeoutError) else 502
+        return status, _error_body(f"proxy: {exc}"), "application/json", {"x-should-retry": "false"}
+
+
+class _Flight:
+    __slots__ = ("done", "result", "finished_at")
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.result: Result | None = None
+        self.finished_at = 0.0
+
+
+_FLIGHTS: dict[str, _Flight] = {}
+_FLIGHTS_LOCK = threading.Lock()
+
+
+def _flight_key(path: str, body: bytes, headers: dict[str, str]) -> str:
+    h = hashlib.sha256(path.encode())
+    lowered = {k.lower(): v for k, v in headers.items()}
+    for name in ("authorization", "x-api-key", "anthropic-version", "anthropic-beta"):
+        h.update(b"\0" + name.encode() + b"=" + lowered.get(name, "").encode())
+    h.update(b"\0" + body)
+    return h.hexdigest()
+
+
+def _prune_flights(now: float) -> None:
+    done = sorted((f.finished_at, k) for k, f in _FLIGHTS.items() if f.done.is_set())
+    expired = [k for t, k in done if now - t > CONFIG.dedup_ttl]
+    overflow = [k for _, k in done[: max(0, len(done) - DEDUP_MAX_COMPLETED)]]
+    for k in expired + overflow:
+        _FLIGHTS.pop(k, None)
+
+
+def _forward_once(path: str, body: bytes, headers: dict[str, str]) -> Result:
+    """Send each distinct request upstream at most once.
+
+    A resend of a request that is still in flight waits for that call; a
+    resend of one that succeeded in the last dedup_ttl seconds gets its
+    answer. Harness retries (client timeout, dropped connection) therefore
+    never reach the provider a second time.
+    """
+    if not CONFIG.dedup:
+        return _forward(path, body, headers)
+    key = _flight_key(path, body, headers)
+    with _FLIGHTS_LOCK:
+        _prune_flights(time.monotonic())
+        flight = _FLIGHTS.get(key)
+        leader = flight is None
+        if leader:
+            flight = _FLIGHTS[key] = _Flight()
+    if not leader:
+        state = "completed" if flight.done.is_set() else "in flight"
+        log_line(CONFIG.log_path, f"dedup: resend of a request already sent upstream ({state}); reusing it")
+        if not flight.done.wait(CONFIG.upstream_timeout + 60) or flight.result is None:
+            return 504, _error_body("proxy: duplicate request timed out"), "application/json", {"x-should-retry": "false"}
+        return flight.result
+    try:
+        result = _forward(path, body, headers)
+    except Exception as exc:  # unknown state: assume the provider may have run it
+        result = 502, _error_body(f"proxy: {exc}"), "application/json", {"x-should-retry": "false"}
+    with _FLIGHTS_LOCK:
+        flight.result = result
+        flight.finished_at = time.monotonic()
+        if result[0] != 200:  # only successful answers are reused later
+            _FLIGHTS.pop(key, None)
+    flight.done.set()
+    return result
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -519,10 +616,12 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:  # quiet default logging
         pass
 
-    def _send(self, status: int, body: bytes, content_type: str) -> None:
+    def _send(self, status: int, body: bytes, content_type: str, extra: dict[str, str] | None = None) -> None:
         try:  # the client may have aborted (Esc) while upstream was working
             self.send_response(status)
             self.send_header("content-type", content_type)
+            for name, value in (extra or {}).items():
+                self.send_header(name, value)
             self.send_header("content-length", str(len(body)))
             self.send_header("connection", "close")
             self.end_headers()
@@ -537,7 +636,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send(
                 200,
                 json.dumps(
-                    {"ok": True, "upstream": CONFIG.upstream, "dsml_repair": True}
+                    {
+                        "ok": True,
+                        "upstream": CONFIG.upstream,
+                        "dsml_repair": True,
+                        "dedup": CONFIG.dedup,
+                        "upstream_timeout_s": CONFIG.upstream_timeout,
+                    }
                 ).encode(),
                 "application/json",
             )
@@ -571,13 +676,13 @@ class Handler(BaseHTTPRequestHandler):
                 for t in (payload.get("tools") or [])
                 if isinstance(t, dict) and t.get("name")
             }
-            status, raw, ctype = _forward(
+            status, raw, ctype, extra = _forward_once(
                 parsed.path + (("?" + parsed.query) if parsed.query else ""),
                 json.dumps(upstream_payload).encode("utf-8"),
                 dict(self.headers),
             )
             if status != 200:
-                self._send(status, raw, ctype)
+                self._send(status, raw, ctype, extra)
                 return
             try:
                 msg = json.loads(raw)
@@ -592,12 +697,12 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         # count_tokens and any other endpoint: transparent forward
-        status, raw, ctype = _forward(
+        status, raw, ctype, extra = _forward(
             parsed.path + (("?" + parsed.query) if parsed.query else ""),
             body,
             dict(self.headers),
         )
-        self._send(status, raw, ctype)
+        self._send(status, raw, ctype, extra)
 
 
 def selftest(cases_path: str) -> int:
@@ -638,6 +743,13 @@ def main() -> int:
     ap.add_argument("--key-file", default=os.environ.get("REFUSELESS_API_KEY_FILE", str(Path.home() / ".config" / "fexor-code" / "refuseless_api_key")))
     ap.add_argument("--log", default=os.environ.get("REFUSELESS_PROXY_LOG", ""))
     ap.add_argument("--no-nudge", action="store_true")
+    ap.add_argument("--upstream-timeout", type=float, default=float(os.environ.get("REFUSELESS_UPSTREAM_TIMEOUT", "7200")),
+                    help="seconds to wait for the provider; keep above the harness API_TIMEOUT_MS")
+    ap.add_argument("--no-dedup", action="store_true",
+                    default=os.environ.get("REFUSELESS_PROXY_DEDUP", "1") == "0",
+                    help="send identical resends upstream again (may bill twice)")
+    ap.add_argument("--dedup-ttl", type=float, default=float(os.environ.get("REFUSELESS_PROXY_DEDUP_TTL", "600")),
+                    help="seconds a successful answer is reused for an identical resend")
     ap.add_argument("--selftest", metavar="CASES_JSON")
     args = ap.parse_args()
     if args.selftest:
@@ -646,9 +758,16 @@ def main() -> int:
     CONFIG.key_file = args.key_file
     CONFIG.log_path = args.log or None
     CONFIG.nudge = not args.no_nudge
+    CONFIG.upstream_timeout = args.upstream_timeout
+    CONFIG.dedup = not args.no_dedup
+    CONFIG.dedup_ttl = args.dedup_ttl
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     server.daemon_threads = True
-    log_line(CONFIG.log_path, f"dsml-proxy listening on 127.0.0.1:{args.port} upstream={CONFIG.upstream}")
+    log_line(
+        CONFIG.log_path,
+        f"dsml-proxy listening on 127.0.0.1:{args.port} upstream={CONFIG.upstream}"
+        f" upstream_timeout={CONFIG.upstream_timeout:g}s dedup={'on' if CONFIG.dedup else 'off'}",
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:

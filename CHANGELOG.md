@@ -7,6 +7,18 @@ Claude Code snapshot version, currently `2.1.312`).
 
 ## [Unreleased]
 
+### Fixed — proxy can no longer bill one request twice (2026-12-12)
+
+- `refuseless-anthropic-proxy.py` (Refuseless and DeepSeek launchers) sends each distinct request upstream once. A resend of a request still in flight waits for that call; a resend within 10 minutes of a successful answer gets that answer. Harness retries after a client timeout or a dropped connection no longer reach the provider (end-to-end: 1 provider call instead of 11).
+- Provider timeout 1800 s → 7200 s, above the harness's 50-minute `API_TIMEOUT_MS`, so the proxy never abandons a call the provider is still running.
+- Timeouts, resets after the request was sent, and upstream 504/524 return `x-should-retry: false`, which the harness obeys. Failures before the request reached the provider stay retryable.
+- Options: `--upstream-timeout` / `REFUSELESS_UPSTREAM_TIMEOUT`, `--no-dedup` / `REFUSELESS_PROXY_DEDUP=0`, `--dedup-ttl` / `REFUSELESS_PROXY_DEDUP_TTL`. `/health` reports `dedup` and `upstream_timeout_s`.
+- A running proxy keeps its old code until it restarts; restart it only while no session is mid-turn.
+
+### Fixed — `src/cli/` was never in git (2026-12-12)
+
+- `.gitignore` matched `cli` anywhere, so `src/cli/` (print mode, auth/MCP handlers, transports) was untracked and clean clones could not build. The binary rules are now anchored to the repo root (`/cli`, `/cli-dev`).
+
 ### Fixed — prompt-cache rebuilds on prefix-caching gateways (2026-12-01)
 
 - Drop the per-request `cch=` billing header for every base URL except `api.anthropic.com`.
