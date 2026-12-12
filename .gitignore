@@ -1,8 +1,8 @@
 node_modules/
 .venv/
 dist/
-cli
-cli-dev
+/cli
+/cli-dev
 openclaw/
 .env
 .env.*
