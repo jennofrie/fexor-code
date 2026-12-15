@@ -27,15 +27,16 @@
 #   --model kimi                         kimi-k3.1-pro-abliterated (also opus/sonnet)
 #
 # Kimi follows Moonshot's Claude Code setup for K3.1 Pro: effort high, 1048576
-# context and compact window, thinking on, no temperature/top_p, and thinking
-# kept in history. https://www.kimi.com/code/docs/en/third-party-tools/claude-code.html
+# context, thinking on, no temperature/top_p, and thinking kept in history.
+# Its compact window is 524288 instead (compacts near 491K), which leaves room
+# for the 131072 output cap. https://www.kimi.com/code/docs/en/third-party-tools/claude-code.html
 #
-# Effort default is max (Kimi: high). Each effort has its own prompt cache, so
+# Effort default is high (Kimi: always high). Each effort has its own prompt cache, so
 # choose it at launch. It stays in the process and is not written to settings,
 # so terminals running different efforts do not change each other.
 #   ./launch-refuseless.sh
-#   ./launch-refuseless.sh --effort high
-#   REFUSELESS_EFFORT=high ./launch-refuseless.sh
+#   ./launch-refuseless.sh --effort max
+#   REFUSELESS_EFFORT=max ./launch-refuseless.sh
 #   ./launch-refuseless.sh --model glm
 #   ./launch-refuseless.sh --model kimi
 #
@@ -66,7 +67,7 @@ GLM_MODEL="glm-5.3-flash-abliterated"
 KIMI_MODEL="kimi-k3.1-pro-abliterated"
 MAIN_MODEL="$DEEPSEEK_MODEL"
 OPUS_MODEL="$GLM_MODEL"
-EFFORT="${REFUSELESS_EFFORT:-max}"
+EFFORT="${REFUSELESS_EFFORT:-high}"
 
 unset CLAUDE_CODE_USE_OPENAI
 unset CLAUDE_CODE_USE_BEDROCK
@@ -156,7 +157,7 @@ done
 COMPACT_WINDOW=786432
 if [[ "$MAIN_MODEL" == "$KIMI_MODEL" ]]; then
   OPUS_MODEL="$KIMI_MODEL"
-  COMPACT_WINDOW=1048576
+  COMPACT_WINDOW=524288
 fi
 
 case "${EFFORT:l}" in

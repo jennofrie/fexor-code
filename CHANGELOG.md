@@ -19,6 +19,14 @@ Claude Code snapshot version, currently `2.1.312`).
 
 - `.gitignore` matched `cli` anywhere, so `src/cli/` (print mode, auth/MCP handlers, transports) was untracked and clean clones could not build. The binary rules are now anchored to the repo root (`/cli`, `/cli-dev`).
 
+### Changed — Refuseless defaults (2026-12-01)
+
+- `launch-refuseless.sh` defaults to effort high for DeepSeek and GLM, and Kimi K3.1 Pro compacts in a 524288 window.
+
+### Removed — Unaligned launcher (2026-12-01)
+
+- `launch-abliteration.sh`; the Unaligned gateway is no longer used.
+
 ### Fixed — prompt-cache rebuilds on prefix-caching gateways (2026-12-01)
 
 - Drop the per-request `cch=` billing header for every base URL except `api.anthropic.com`.

@@ -45,19 +45,6 @@ async function launch(
       JSON.stringify(seedSettings)
     );
   }
-  await mkdir(join(root, ".claude"));
-  const unaligned = join(root, ".claude", "unaligned.settings.json");
-  await writeFile(
-    unaligned,
-    JSON.stringify({
-      env: {
-        ANTHROPIC_AUTH_TOKEN: "test",
-        ANTHROPIC_API_KEY: "test",
-        ANTHROPIC_BASE_URL: "http://127.0.0.1:9",
-      },
-    })
-  );
-  await chmod(unaligned, 0o600);
   await copyFile(join(repositoryRoot, launcher), join(root, launcher));
   await cp(join(repositoryRoot, "scripts"), join(root, "scripts"), {
     recursive: true,
@@ -113,19 +100,20 @@ describe("launch-refuseless.sh effort isolation", () => {
     expect(run.settings.env?.KEEP_ME).toBe("1");
   });
 
-  test("keeps max as the default for DeepSeek and GLM", async () => {
+  test("defaults DeepSeek and GLM to high", async () => {
     for (const model of ["fast", "standard", "glm"]) {
       const run = await launch("launch-refuseless.sh", ["--model", model]);
-      expect(run.env.CLAUDE_CODE_EFFORT_LEVEL).toBe("max");
+      expect(run.env.CLAUDE_CODE_EFFORT_LEVEL).toBe("high");
+      expect(run.env.MAX_THINKING_TOKENS).toBe("16000");
       expect(run.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("786432");
     }
   });
 
-  test("runs Kimi K3.1 Pro with Moonshot's recommended settings", async () => {
+  test("runs Kimi K3.1 Pro at effort high with a 524288 compact window", async () => {
     const run = await launch("launch-refuseless.sh", ["--model", "kimi"]);
     expect(run.env.CLAUDE_CODE_EFFORT_LEVEL).toBe("high");
     expect(run.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe("1048576");
-    expect(run.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("1048576");
+    expect(run.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("524288");
     expect(run.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS).toBe("131072");
     expect(run.args.join(" ")).toContain("--effort high");
     expect(run.args.join(" ")).toContain("--thinking enabled");
@@ -141,7 +129,7 @@ describe("launch-refuseless.sh effort isolation", () => {
   });
 });
 
-for (const launcher of ["launch-deepseek.sh", "launch-abliteration.sh"]) {
+for (const launcher of ["launch-deepseek.sh"]) {
   describe(`${launcher} effort`, () => {
     test("defaults to max", async () => {
       const run = await launch(launcher);
