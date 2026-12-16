@@ -54,6 +54,10 @@ SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 
 die() { print -r -- "[fexor-launch] ERROR: $*" >&2; exit 1; }
 
+# proot (Kali on Android) brings /tmp up as 0777 without the sticky bit, and
+# the CLI then disables cross-session messaging. Restore 1777 if needed.
+if [[ -d /tmp && ! -k /tmp && -w /tmp ]]; then chmod 1777 /tmp 2>/dev/null || true; fi
+
 has_arg() {
   local needle="$1"
   shift
