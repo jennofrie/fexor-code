@@ -67,7 +67,7 @@ describe("Claude effort defaults", () => {
     expect(resolveAppliedEffort("deepseek-v4-pro", "max")).toBe("max");
   });
 
-  test("supports max effort on DeepSeek-V4.1-Flash 1017 wire IDs", () => {
+  test("supports max effort on DeepSeek-V4.1-Flash 1214 wire IDs", () => {
     expect(modelSupportsEffort("deepseek-flash")).toBe(true);
     expect(modelSupportsMaxEffort("deepseek-flash")).toBe(true);
     expect(resolveAppliedEffort("deepseek-flash", "max")).toBe("max");

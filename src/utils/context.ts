@@ -196,9 +196,9 @@ export function getModelMaxOutputTokens(model: string): {
   const m = getCanonicalName(model);
 
   // Match both the version-prefixed IDs (deepseek-v4-pro) and the version-less
-  // Flash ID (deepseek-flash) served by DeepSeek-V4.1-Flash 1017.
+  // Flash ID (deepseek-flash) served by DeepSeek-V4.1-Flash 1214.
   if (m.includes("deepseek-v4") || m.includes("deepseek-flash")) {
-    // V4.1-Flash 1017 and V4 Pro support up to 384K output. Keep the
+    // V4.1-Flash 1214 and V4 Pro support up to 384K output. Keep the
     // default at 64K to avoid reserving an excessive generation window for
     // ordinary coding turns; launchers can opt in through the env override.
     defaultTokens = 64_000;

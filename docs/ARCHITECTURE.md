@@ -50,17 +50,17 @@ flowchart LR
 
 ## Subsystems
 
-| Directory                                    | Purpose                                                                                                                                                  |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Directory                                    | Purpose                                                                                                                                                                                   |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `services/`                                  | API clients (`api/claude.ts`, `withRetry`, `effortSupport`), OAuth/MCP, compaction (`autoCompact`, `microCompact`, `reactiveCompact`, `snipCompact`, `sleepCompact`), analytics **stubs** |
-| `services/api/codex-fetch-adapter.ts`        | translates Anthropic Messages → OpenAI Responses for GPT/Codex                                                                                           |
-| `services/api/nvidia-chat-adapter.ts`        | translates Anthropic Messages ↔ NVIDIA Chat Completions and enforces GLM-5.2, DeepSeek V4-Pro/Flash, and MiniMax M3 limits/reasoning profiles            |
-| `tools/WebSearchTool/deepseekSearch.ts`      | DeepSeek Search API adapter: ranking, dedup, domain filters, LRU cache, retries                                                                          |
-| `utils/model/`                               | provider routing, context-window/output/effort resolution, capability overrides                                                                          |
-| `state/`                                     | single app store (REPL + permission gate)                                                                                                                |
-| `hooks/` · `components/`                     | Ink UI                                                                                                                                                   |
-| `bridge/` · `remote/` · `coordinator/`       | remote-control / multi-agent surfaces (mostly experimental)                                                                                              |
-| `skills/` · `plugins/` · `voice/` · `tasks/` | extension surfaces                                                                                                                                       |
+| `services/api/codex-fetch-adapter.ts`        | translates Anthropic Messages → OpenAI Responses for GPT/Codex                                                                                                                            |
+| `services/api/nvidia-chat-adapter.ts`        | translates Anthropic Messages ↔ NVIDIA Chat Completions and enforces GLM-5.2, DeepSeek V4-Pro/Flash, and MiniMax M3 limits/reasoning profiles                                             |
+| `tools/WebSearchTool/deepseekSearch.ts`      | DeepSeek Search API adapter: ranking, dedup, domain filters, LRU cache, retries                                                                                                           |
+| `utils/model/`                               | provider routing, context-window/output/effort resolution, capability overrides                                                                                                           |
+| `state/`                                     | single app store (REPL + permission gate)                                                                                                                                                 |
+| `hooks/` · `components/`                     | Ink UI                                                                                                                                                                                    |
+| `bridge/` · `remote/` · `coordinator/`       | remote-control / multi-agent surfaces (mostly experimental)                                                                                                                               |
+| `skills/` · `plugins/` · `voice/` · `tasks/` | extension surfaces                                                                                                                                                                        |
 
 ## Model & provider resolution
 
@@ -99,7 +99,7 @@ Resolved in `utils/context.ts:getContextWindowForModel`, in precedence order:
 
 > Third-party 1M models (DeepSeek, Qwen) are unknown to the table and would
 > default to 200K — so the launchers set `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to the
-> provider's true window (1,048,576 for DeepSeek-V4.1-Flash 1017, 1,000,000 for
+> provider's true window (1,048,576 for DeepSeek-V4.1-Flash 1214, 1,000,000 for
 > Qwen) instead of relying on `[1m]`, which would inject the Anthropic-only
 > `context-1m` beta those endpoints reject.
 
@@ -116,14 +116,14 @@ V4-Flash, and MiniMax M3 are capped at 16,384. The two DeepSeek profiles send
 `reasoning_effort=max`; MiniMax M3 sends
 `chat_template_kwargs.thinking_mode=adaptive`, its strongest automatic mode.
 
-The direct DeepSeek launcher uses the two live hosted IDs only:
-`deepseek-flash[1m]` (V4.1-Flash 1017, default) and `deepseek-v4-pro[1m]`
-(current Pro). Haiku/subagents are `deepseek-flash`. Both default to effort
-`max`. Compact window is 786432. Client-side budgeting uses
-`CLAUDE_CODE_MAX_CONTEXT_TOKENS=1048576`, matching the 1017 model card's
-1,048,576-token window; this snapshot does not know DeepSeek in the native-1M
-table. Default output is 64K, with an explicit 384K maximum through
-`DEEPSEEK_MAX_OUTPUT_TOKENS=384000`.
+The launcher (`fexor-launch.sh`) has two profiles, both DeepSeek V4.1 Flash
+with vision. `deepseek` (default) uses `deepseek-flash[1m]`, served by
+V4.1-Flash 1214 since 2026-12-14, with haiku/subagents on `deepseek-flash`,
+effort `max` and 64K output (384K through `DEEPSEEK_MAX_OUTPUT_TOKENS=384000`).
+`refuseless` uses `deepseek-v4.1-flash-abliterated` on every slot, effort
+`high`, and 131,072 output. Both pin opus/sonnet/fable as well: DeepSeek serves
+`claude-opus*` names with `deepseek-v4-pro`, which has no vision. Both compact at 786432. Client-side budgeting uses `CLAUDE_CODE_MAX_CONTEXT_TOKENS=1048576`
+because this snapshot's native-1M table does not know DeepSeek.
 
 ### Third-party fidelity
 

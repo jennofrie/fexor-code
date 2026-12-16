@@ -161,6 +161,9 @@ symlink, shared `~/.claude` config, and other running sessions are untouched.
 
 ### Launcher alignment
 
+> Historical (2.1.309). On 2026-12-16 every launcher below was replaced by one
+> `fexor-launch.sh` with two DeepSeek V4.1 Flash profiles; see README → Launcher.
+
 - Every Unix and Windows launcher now inherits `CLAUDE_CODE_AUTO_MODE_SERVER=0`,
   `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`,
   `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=20`, and

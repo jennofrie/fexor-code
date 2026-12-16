@@ -42,8 +42,7 @@ resolve cascading siblings, then add the flag to `fullExperimentalFeatures` in
 - Conventional Commits. ESM with `.js` specifiers; tools via `buildTool`; Zod v4.
 - Simplicity first; surgical changes; match existing style.
 - No telemetry, no callbacks home. Never commit `.env*`, keys, or tokens.
-- All launchers except Fugu append `prompts/autonomy-system-prompt.md` unless `FEXOR_AUTONOMY_PROMPT=0`.
-- All launchers source `scripts/fexor-launcher-env.inc.sh` (Windows: `windows/fexor-launcher-env.ps1`) for shared, overridable defaults.
+- One launcher: `fexor-launch.sh` (profiles `deepseek` default, `refuseless`; DeepSeek V4.1 Flash with vision only). It appends `prompts/autonomy-system-prompt.md` unless `FEXOR_AUTONOMY_PROMPT=0` and sources `scripts/fexor-launcher-env.inc.sh` (Windows: `windows/launch-deepseek.ps1` + `windows/fexor-launcher-env.ps1`). Test: `bun test scripts/fexorLaunch.test.ts`.
 
 ---
 

@@ -77,8 +77,7 @@ verify step for each.
 - Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`).
 - ESM with `.js` import specifiers resolving to `.ts`/`.tsx`; tools via `buildTool`; Zod v4.
 - No telemetry, no callbacks home. Never commit `.env*`, keys, tokens, or `tmp/`.
-- All launchers except Fugu append `prompts/autonomy-system-prompt.md` unless `FEXOR_AUTONOMY_PROMPT=0`.
-- All launchers source `scripts/fexor-launcher-env.inc.sh` (Windows: `windows/fexor-launcher-env.ps1`) for shared, overridable defaults.
+- One launcher: `fexor-launch.sh` (profiles `deepseek` default, `refuseless`; DeepSeek V4.1 Flash with vision only). It appends `prompts/autonomy-system-prompt.md` unless `FEXOR_AUTONOMY_PROMPT=0` and sources `scripts/fexor-launcher-env.inc.sh` (Windows: `windows/launch-deepseek.ps1` + `windows/fexor-launcher-env.ps1`). Test: `bun test scripts/fexorLaunch.test.ts`.
 
 ## Agent skills
 

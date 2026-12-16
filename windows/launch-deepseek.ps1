@@ -1,16 +1,14 @@
 #Requires -Version 5.1
-# fexor-code isolated launcher for Windows — DeepSeek-V4.1-Flash 1017 / V4 Pro.
-# Live API IDs (verified 2026-10-29): deepseek-flash (V4.1-Flash 1017),
-# deepseek-v4-pro. Both effort max. 1017 is a drop-in behind deepseek-flash:
-# API parameters and pricing are unchanged; context is 1,048,576 tokens.
-# Retired deepseek-v4-flash aliases still route to 1017 at Flash rates.
+# fexor-code isolated launcher for Windows — DeepSeek-V4.1-Flash 1214 (vision).
+# Windows counterpart of the `deepseek` profile in ../fexor-launch.sh.
+# deepseek-flash is served by V4.1-Flash 1214 since 2026-12-14 (same id and
+# price as 1017). Every slot is pinned to it: deepseek-v4-pro has no vision,
+# and DeepSeek serves claude-opus* names with it. Effort max, 1,048,576 context.
 # Fexor binary reports 2.1.312.
 #
 # Usage:
-#   .\launch-deepseek.ps1                          # V4.1-Flash 1017 1M, effort max
-#   .\launch-deepseek.ps1 --model deepseek-v4-pro  # V4 Pro 1M, effort max
+#   .\launch-deepseek.ps1                          # V4.1-Flash 1214 1M, effort max
 #   .\launch-deepseek.ps1 -p "explain this repo"
-#   $env:DEEPSEEK_VARIANT="pro"; .\launch-deepseek.ps1
 #
 # API key sources (in order):
 #   1. .env.deepseek with ANTHROPIC_AUTH_TOKEN
@@ -25,9 +23,7 @@ $ScriptDir = $PSScriptRoot
 
 $DEEPSEEK_FLASH_MAIN = "deepseek-flash[1m]"
 $DEEPSEEK_FLASH_BARE = "deepseek-flash"
-$DEEPSEEK_FLASH_NAME = "DeepSeek-V4.1-Flash 1017"
-$DEEPSEEK_PRO_MAIN   = "deepseek-v4-pro[1m]"
-$DEEPSEEK_PRO_NAME   = "DeepSeek V4 Pro"
+$DEEPSEEK_FLASH_NAME = "DeepSeek-V4.1-Flash 1214"
 
 function Import-EnvFile([string]$Path) {
     if (-not (Test-Path $Path)) { return }
@@ -85,20 +81,6 @@ function Has-Arg([string]$Needle, [string[]]$ArgList) {
     return $false
 }
 
-function Get-SelectedFamily([string[]]$ArgList) {
-    $raw = if ($env:DEEPSEEK_MODEL) { $env:DEEPSEEK_MODEL }
-           elseif ($env:DEEPSEEK_VARIANT) { $env:DEEPSEEK_VARIANT }
-           else { 'flash' }
-    for ($i = 0; $i -lt $ArgList.Count; $i++) {
-        if ($ArgList[$i] -like '--model=*') { $raw = $ArgList[$i].Substring(8) }
-        elseif ($ArgList[$i] -eq '--model' -and $i + 1 -lt $ArgList.Count) { $raw = $ArgList[$i + 1] }
-    }
-    switch ($raw.ToLower()) {
-        { $_ -in @('pro', 'deepseek-pro', 'deepseek-v4-pro', 'deepseek-v4-pro[1m]', 'v4-pro', 'v4.1-pro', 'v41-pro', 'deepseek-v4.1-pro') } { return 'pro' }
-        default { return 'flash' }
-    }
-}
-
 $envFile = Join-Path (Split-Path $ScriptDir -Parent) ".env.deepseek"
 if (-not (Test-Path $envFile)) { $envFile = Join-Path $ScriptDir ".env.deepseek" }
 Import-EnvFile $envFile
@@ -115,15 +97,12 @@ if (-not $env:ANTHROPIC_AUTH_TOKEN) {
 }
 
 $env:ANTHROPIC_BASE_URL = "https://api.deepseek.com/anthropic"
+# DeepSeek caches by exact prompt prefix. The billing header at the top of the
+# system prompt varies per request and would re-bill the whole prompt.
+if (-not $env:CLAUDE_CODE_ATTRIBUTION_HEADER) { $env:CLAUDE_CODE_ATTRIBUTION_HEADER = "0" }
 
-$family = Get-SelectedFamily $args
-if ($family -eq 'pro') {
-    $selectedMain = $DEEPSEEK_PRO_MAIN
-    $selectedName = $DEEPSEEK_PRO_NAME
-} else {
-    $selectedMain = $DEEPSEEK_FLASH_MAIN
-    $selectedName = $DEEPSEEK_FLASH_NAME
-}
+$selectedMain = $DEEPSEEK_FLASH_MAIN
+$selectedName = $DEEPSEEK_FLASH_NAME
 
 $defaultThinking = if ($env:DEEPSEEK_THINKING) { $env:DEEPSEEK_THINKING } else { "enabled" }
 $defaultEffort = "max"
@@ -132,13 +111,14 @@ if ($env:DEEPSEEK_EFFORT -and $env:DEEPSEEK_EFFORT.ToLower() -in @('high', 'medi
 }
 
 $env:ANTHROPIC_MODEL = $selectedMain
-$env:ANTHROPIC_DEFAULT_OPUS_MODEL = $DEEPSEEK_PRO_MAIN
+$env:ANTHROPIC_DEFAULT_OPUS_MODEL = $selectedMain
+$env:ANTHROPIC_DEFAULT_FABLE_MODEL = $selectedMain
 $env:ANTHROPIC_DEFAULT_SONNET_MODEL = $selectedMain
 $env:ANTHROPIC_DEFAULT_HAIKU_MODEL = $DEEPSEEK_FLASH_BARE
-$env:ANTHROPIC_DEFAULT_OPUS_MODEL_NAME = $DEEPSEEK_PRO_NAME
+$env:ANTHROPIC_DEFAULT_OPUS_MODEL_NAME = $selectedName
 $env:ANTHROPIC_DEFAULT_SONNET_MODEL_NAME = $selectedName
 $env:ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME = $DEEPSEEK_FLASH_NAME
-$env:ANTHROPIC_DEFAULT_OPUS_MODEL_DESCRIPTION = "$DEEPSEEK_PRO_NAME via official API - 1M context, 384K max output, max effort"
+$env:ANTHROPIC_DEFAULT_OPUS_MODEL_DESCRIPTION = "$selectedName via official API - 1M context, 384K max output, max effort"
 $env:ANTHROPIC_DEFAULT_SONNET_MODEL_DESCRIPTION = "$selectedName via official API - 1M context, 384K max output, max effort"
 $env:ANTHROPIC_DEFAULT_HAIKU_MODEL_DESCRIPTION = "$DEEPSEEK_FLASH_NAME via official API - 1M context, 384K max output, max effort"
 $env:CLAUDE_CODE_SUBAGENT_MODEL = if ($env:DEEPSEEK_SUBAGENT_MODEL) { $env:DEEPSEEK_SUBAGENT_MODEL } else { $DEEPSEEK_FLASH_BARE }
@@ -162,14 +142,11 @@ if (-not $env:CLAUDE_CODE_EFFORT_LEVEL) { $env:CLAUDE_CODE_EFFORT_LEVEL = $defau
 $pythonScript = @"
 import json, pathlib, sys
 base = pathlib.Path(sys.argv[1]); base.mkdir(parents=True, exist_ok=True)
-flash, flash_name, pro, pro_name = sys.argv[2:6]
+flash, flash_name = sys.argv[2:4]
 options = [
     {"value": flash, "label": flash_name,
      "description": f"{flash_name} via official API - 1M context, 384K max output, max effort",
      "descriptionForModel": f"{flash_name} via official API - 1M context, 384K max output, max effort"},
-    {"value": pro, "label": pro_name,
-     "description": f"{pro_name} via official API - 1M context, 384K max output, max effort",
-     "descriptionForModel": f"{pro_name} via official API - 1M context, 384K max output, max effort"},
 ]
 cj = base / ".claude.json"
 try: d = json.loads(cj.read_text())
@@ -178,14 +155,14 @@ d["additionalModelOptionsCache"] = options; cj.write_text(json.dumps(d, indent=2
 sj = base / "settings.json"
 try: s = json.loads(sj.read_text())
 except Exception: s = {}
-s["availableModels"] = [flash, pro]; sj.write_text(json.dumps(s, indent=2))
+s.pop("availableModels", None); s.pop("model", None); sj.write_text(json.dumps(s, indent=2))
 "@
 
 $_py3 = Get-Command python3 -ErrorAction SilentlyContinue
 $_py  = Get-Command python  -ErrorAction SilentlyContinue
 $pythonExe = if ($_py3) { $_py3.Source } elseif ($_py) { $_py.Source } else { $null }
 if ($pythonExe) {
-    try { & $pythonExe -c $pythonScript $env:CLAUDE_CONFIG_DIR $DEEPSEEK_FLASH_MAIN $DEEPSEEK_FLASH_NAME $DEEPSEEK_PRO_MAIN $DEEPSEEK_PRO_NAME 2>$null } catch {}
+    try { & $pythonExe -c $pythonScript $env:CLAUDE_CONFIG_DIR $DEEPSEEK_FLASH_MAIN $DEEPSEEK_FLASH_NAME 2>$null } catch {}
 }
 
 $launchArgs = [System.Collections.Generic.List[string]]::new()

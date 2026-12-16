@@ -9,12 +9,12 @@ verification experiment when the harness is off.
 The launcher recognizes only the exact master value:
 
 ```sh
-FEXOR_CODING_HARNESS=1 ./launch-glm.sh
+FEXOR_CODING_HARNESS=1 ./fexor-launch.sh            # or: FEXOR_CODING_HARNESS=1 fexor-code refuseless
 ```
 
-With the switch absent or set to another value, the launcher retains its prior
-environment, Air subagent default, autonomy prompt flag, empty settings-source
-selection, and tool surface. A remotely enabled legacy verification experiment
+With the switch absent or set to another value, the launcher's argv and
+environment are unchanged (no `--setting-sources`, same autonomy addendum, same
+tool surface), so prompt caching is unaffected. A remotely enabled legacy verification experiment
 can still expose its old background agent, but it cannot activate the Fexor
 stop gate or isolation policy.
 
@@ -28,10 +28,12 @@ The enabled launcher defaults these independent parts on:
 
 Caller-provided `--append-system-prompt`, `--append-system-prompt-file`,
 `--settings`, or `--setting-sources` arguments win. The launcher never passes
-both append-prompt forms. Its default LSP settings enable only
+both append-prompt forms; with the autonomy addendum on, it sends one
+`--append-system-prompt` holding both prompts. Its default LSP settings enable only
 `rust-analyzer-lsp@claude-plugins-official`; they do not load general user
 settings. `rust-analyzer --version` must succeed and the plugin must already be
-in the isolated `~/.fexor-code-glm` plugin cache. A rustup shim without the
+in the profile's plugin cache (`~/.fexor-code/plugins` or
+`~/.fexor-code-refuseless/plugins`). A rustup shim without the
 component installed is treated as unavailable; install it with
 `rustup component add rust-analyzer` (or `brew install rust-analyzer`).
 
@@ -193,10 +195,5 @@ verification again.
 
 ## Evaluation
 
-The locked paired evaluator is documented in
-[`scripts/eval/README.md`](../scripts/eval/README.md). Its pilot and Stage B are
-dry-run by default. Stage B cannot start until the user approves the committed
-acceptance thresholds, and neither stage should be executed without accepting
-the model-call budget. Candidate modules, CLIs, and Rust binaries are judged in
-a second secret-scrubbed sandbox with the workspace read-only and the Fexor
-repository/evaluator unreadable.
+The GLM-based paired evaluator (`scripts/eval/`) was removed on 2026-12-16
+with the GLM launcher. It is in git history before that date.

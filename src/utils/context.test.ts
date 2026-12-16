@@ -91,7 +91,7 @@ describe("DeepSeek V4 output windows", () => {
     });
   });
 
-  test("allows the 384K output maximum for V4.1-Flash 1017 wire IDs", () => {
+  test("allows the 384K output maximum for V4.1-Flash 1214 wire IDs", () => {
     expect(getModelMaxOutputTokens("deepseek-flash")).toEqual({
       default: 64_000,
       upperLimit: 384_000,

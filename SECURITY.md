@@ -28,10 +28,9 @@ This project is built to **phone home to nobody**, and the same discipline
 applies to the repository:
 
 - `.env`, `.env.*`, and key files are git-ignored. **Never commit credentials.**
-- Provider launchers read API keys from `.env.<provider>` files or the macOS
-  Keychain — both kept out of version control.
-- On Linux, the NVIDIA launcher requires `~/.config/fexor-code/nvidia_api_key` to
-  be a regular (non-symlink) file mode `0600`; refuse looser permissions.
+- `fexor-launch.sh` reads keys from `.env.deepseek` (parsed, never executed) or
+  `~/.config/fexor-code/{deepseek,refuseless}_api_key`, which must be regular
+  (non-symlink) files with mode `0600`; it refuses looser permissions.
 - If a secret is ever committed, treat it as compromised: rotate it immediately,
   then scrub history. Do not rely on a later deletion commit alone.
 

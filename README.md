@@ -51,7 +51,7 @@ Two additional harness-efficiency features ship in this pass:
 - **Idle (“sleep”) compaction** — opt-in `CLAUDE_CODE_SLEEP_COMPACT=1` arms at 90% of the prompt-cache TTL, waits for a genuinely idle session, and enqueues `/compact` only above the context floor (150K default, 60K minimum). Tune with `CLAUDE_CODE_SLEEP_COMPACT_AFTER_MS`, `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS`, and `CLAUDE_CODE_SLEEP_COMPACT_CACHE_TTL_MS`; disable with the `idleCompaction` setting.
 - **Gateway effort fallback** — a 400/422 rejection of `output_config.effort` or the `effort-2025-11-24` beta retries once without both fields, then latches the model for the rest of the process. This keeps third-party Anthropic-compatible gateways usable when they implement the core Messages API but reject Anthropic-only effort controls.
 
-DeepSeek default remains **V4.1-Flash 1017** (`deepseek-flash[1m]`). Official docs still serve 1017 behind that live ID.
+Launchers: since 2026-12-16 there is one launcher, `fexor-launch.sh`, with two DeepSeek V4.1 Flash vision profiles. See [Launcher](#-launcher).
 
 ---
 
@@ -59,17 +59,17 @@ DeepSeek default remains **V4.1-Flash 1017** (`deepseek-flash[1m]`). Official do
 
 Fexor now reports **2.1.309**. The upstream delta was reconstructed from the installed 2.1.309 binary with REA: 133 plaintext JS source modules (28 MB), 179 releases through 2.1.309, and 6,287 changelog entries. High-value bounded-context and observability changes were ported; denial-path changes were rejected to preserve authorized red-team workflows.
 
-| Area      | Change                                                                                                                | Upstream          | Implementation                                                                                |
-| --------- | --------------------------------------------------------------------------------------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------- |
-| Context   | Hook `additionalContext` over 10K spilled to `~/.claude/hook-output/` with a 2K preview                               | 2.1.89            | `src/utils/hooks.ts`, `src/utils/hookContextStorage.ts`                                       |
-| MCP       | Per-call `_meta["anthropic/maxResultSizeChars"]`, capped at 500K                                                      | 2.1.91 / 2.1.98   | `src/services/tools/toolExecution.ts`, `src/utils/toolResultStorage.ts`                       |
-| Tools     | WebSearch session budget + time-based refill                                                                          | 2.1.212 / 2.1.290 | `src/tools/WebSearchTool/WebSearchTool.ts`                                                    |
-| Agents    | Top-level subagent cap, default 20                                                                                    | 2.1.217           | `src/tools/AgentTool/runAgent.ts`, `src/utils/agentConcurrency.ts`                            |
-| Tokens    | Default build enables cached microcompaction, prompt-cache break detection, reactive compaction, and token budgeting  | 2.1.x             | `scripts/build.ts`                                                                            |
-| Launchers | Shared defaults for all Unix/Windows launchers; autonomy addendum on first-party launchers                            | 2.1.309           | `scripts/fexor-launcher-env.inc.sh`, `windows/fexor-launcher-env.ps1`, all `launch-*` scripts |
-| DeepSeek  | `DeepSeek-V4.1-Flash 1017` label and 1,048,576 client budget; wire ID remains `deepseek-flash`                        | 2026-10-17        | `launch-deepseek.sh`, `windows/launch-deepseek.ps1`                                           |
-| Search    | Native DeepSeek Search backend with ranked snippets/summaries, dedup, cache, retries, and token bounds                | Fexor extension   | `src/tools/WebSearchTool/deepseekSearch.ts`, `WebSearchTool.ts`, `prompt.ts`, `UI.tsx`        |
-| Red team  | No `hard_deny`, `classifyAllShell`, `--permission-prompts none`, classifier defaults, or restrictive sandbox defaults | —                 | deliberately excluded                                                                         |
+| Area      | Change                                                                                                                | Upstream          | Implementation                                                                         |
+| --------- | --------------------------------------------------------------------------------------------------------------------- | ----------------- | -------------------------------------------------------------------------------------- |
+| Context   | Hook `additionalContext` over 10K spilled to `~/.claude/hook-output/` with a 2K preview                               | 2.1.89            | `src/utils/hooks.ts`, `src/utils/hookContextStorage.ts`                                |
+| MCP       | Per-call `_meta["anthropic/maxResultSizeChars"]`, capped at 500K                                                      | 2.1.91 / 2.1.98   | `src/services/tools/toolExecution.ts`, `src/utils/toolResultStorage.ts`                |
+| Tools     | WebSearch session budget + time-based refill                                                                          | 2.1.212 / 2.1.290 | `src/tools/WebSearchTool/WebSearchTool.ts`                                             |
+| Agents    | Top-level subagent cap, default 20                                                                                    | 2.1.217           | `src/tools/AgentTool/runAgent.ts`, `src/utils/agentConcurrency.ts`                     |
+| Tokens    | Default build enables cached microcompaction, prompt-cache break detection, reactive compaction, and token budgeting  | 2.1.x             | `scripts/build.ts`                                                                     |
+| Launchers | Shared defaults for all Unix/Windows launchers; autonomy addendum on first-party launchers                            | 2.1.309           | `scripts/fexor-launcher-env.inc.sh`, `windows/fexor-launcher-env.ps1`                  |
+| DeepSeek  | 1,048,576 client budget; wire ID `deepseek-flash` (now served by V4.1-Flash 1214)                                     | 2026-10-17        | `fexor-launch.sh`, `windows/launch-deepseek.ps1`                                       |
+| Search    | Native DeepSeek Search backend with ranked snippets/summaries, dedup, cache, retries, and token bounds                | Fexor extension   | `src/tools/WebSearchTool/deepseekSearch.ts`, `WebSearchTool.ts`, `prompt.ts`, `UI.tsx` |
+| Red team  | No `hard_deny`, `classifyAllShell`, `--permission-prompts none`, classifier defaults, or restrictive sandbox defaults | —                 | deliberately excluded                                                                  |
 
 Default flags in `./cli`: `VOICE_MODE`, `CACHED_MICROCOMPACT`, `PROMPT_CACHE_BREAK_DETECTION`, `REACTIVE_COMPACT`, `TOKEN_BUDGET`. `./cli-dev` still compiles all 49 experimental flags.
 
@@ -77,61 +77,50 @@ Full upstream delta: **[docs/UPSTREAM-2.1.309-DELTA.md](docs/UPSTREAM-2.1.309-DE
 
 ### Complete file manifest
 
-| Group    | File                                        | Change                                                                 |
-| -------- | ------------------------------------------- | ---------------------------------------------------------------------- |
-| Source   | `package.json`                              | Version `2.1.309`                                                      |
-| Source   | `src/entrypoints/cli.tsx`                   | Dev version `2.1.309-dev`                                              |
-| Source   | `scripts/build.ts`                          | Four token-efficiency flags added to default build                     |
-| Source   | `src/tools/WebSearchTool/WebSearchTool.ts`  | Session budget, DeepSeek fallback, bounded result formatting           |
-| Source   | `src/tools/WebSearchTool/deepseekSearch.ts` | New DeepSeek Search API adapter (rank, dedup, cache, retries)          |
-| Source   | `src/tools/WebSearchTool/prompt.ts`         | Provider-aware search guidance                                         |
-| Source   | `src/tools/WebSearchTool/UI.tsx`            | Result count in the search summary                                     |
-| Source   | `src/utils/hooks.ts`                        | Large hook context spill                                               |
-| Source   | `src/utils/hookContextStorage.ts`           | New 10K/2K hook-output storage helper                                  |
-| Source   | `src/services/tools/toolExecution.ts`       | MCP `_meta` result-size override                                       |
-| Source   | `src/utils/toolResultStorage.ts`            | Per-call result-size threshold                                         |
-| Source   | `src/tools/AgentTool/runAgent.ts`           | Top-level subagent semaphore                                           |
-| Source   | `src/utils/agentConcurrency.ts`             | New subagent concurrency limiter                                       |
-| Launcher | `scripts/fexor-launcher-env.inc.sh`         | New shared Unix launch defaults                                        |
-| Launcher | `windows/fexor-launcher-env.ps1`            | New shared Windows launch defaults                                     |
-| Launcher | `fexor-launch.sh`                           | Shared defaults + autonomy addendum                                    |
-| Launcher | `launch-deepseek.sh`                        | Shared defaults + 1017 label + 1,048,576 budget                        |
-| Launcher | `launch-fugu.sh`                            | Shared defaults                                                        |
-| Launcher | `launch-glm.sh`                             | Shared defaults                                                        |
-| Launcher | `launch-gpt.sh`                             | Shared defaults                                                        |
-| Launcher | `launch-grok.sh`                            | Shared defaults                                                        |
-| Launcher | `launch-nvidia.sh`                          | Shared defaults                                                        |
-| Launcher | `launch-qwen37.sh`                          | Shared defaults                                                        |
-| Launcher | `windows/fexor-launch.ps1`                  | Shared defaults + autonomy addendum                                    |
-| Launcher | `windows/launch-deepseek.ps1`               | Shared defaults + autonomy + 1017 label + 1,048,576 budget             |
-| Launcher | `windows/launch-fugu.ps1`                   | Shared defaults                                                        |
-| Launcher | `windows/launch-glm.ps1`                    | Shared defaults                                                        |
-| Docs     | `README.md`                                 | This section, version/provider/flag/DeepSeek updates                   |
-| Docs     | `CHANGELOG.md`                              | 2.1.309 release and DeepSeek 1017 entries                              |
-| Docs     | `FEATURES.md`                               | Default-flag audit and 2.1.309 note                                    |
-| Docs     | `CONTEXT.md`                                | Corrected permission-mode vocabulary                                   |
-| Docs     | `SECURITY.md`                               | Launcher autonomy/defaults wording                                     |
-| Docs     | `CLAUDE.md`                                 | 2.1.309, default flags, launcher defaults                              |
-| Docs     | `AGENTS.md`                                 | 2.1.309, default flags, launcher defaults                              |
-| Docs     | `GEMINI.md`                                 | 2.1.309, default flags, launcher defaults                              |
-| Docs     | `CLAUDE.local.md`                           | Workspace path and flag count (local-only; git-ignored, not published) |
-| Docs     | `AGENTS.local.md`                           | Workspace path and flag count (local-only; git-ignored, not published) |
-| Docs     | `GEMINI.local.md`                           | Workspace path and flag count (local-only; git-ignored, not published) |
-| Docs     | `docs/ARCHITECTURE.md`                      | Default flags, 1,048,576 context path, DeepSeek 1017                   |
-| Docs     | `docs/UPSTREAM-2.1.309-DELTA.md`            | New upstream delta report                                              |
-| Docs     | `docs/upstream/CHANGELOG-2.1.89-2.1.310.md` | New upstream changelog archive                                         |
-| Docs     | `docs/upstream/changes-2.1.89-2.1.310.csv`  | New categorised changelog CSV                                          |
+| Group    | File                                              | Change                                                                                      |
+| -------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Source   | `package.json`                                    | Version `2.1.309`                                                                           |
+| Source   | `src/entrypoints/cli.tsx`                         | Dev version `2.1.309-dev`                                                                   |
+| Source   | `scripts/build.ts`                                | Four token-efficiency flags added to default build                                          |
+| Source   | `src/tools/WebSearchTool/WebSearchTool.ts`        | Session budget, DeepSeek fallback, bounded result formatting                                |
+| Source   | `src/tools/WebSearchTool/deepseekSearch.ts`       | New DeepSeek Search API adapter (rank, dedup, cache, retries)                               |
+| Source   | `src/tools/WebSearchTool/prompt.ts`               | Provider-aware search guidance                                                              |
+| Source   | `src/tools/WebSearchTool/UI.tsx`                  | Result count in the search summary                                                          |
+| Source   | `src/utils/hooks.ts`                              | Large hook context spill                                                                    |
+| Source   | `src/utils/hookContextStorage.ts`                 | New 10K/2K hook-output storage helper                                                       |
+| Source   | `src/services/tools/toolExecution.ts`             | MCP `_meta` result-size override                                                            |
+| Source   | `src/utils/toolResultStorage.ts`                  | Per-call result-size threshold                                                              |
+| Source   | `src/tools/AgentTool/runAgent.ts`                 | Top-level subagent semaphore                                                                |
+| Source   | `src/utils/agentConcurrency.ts`                   | New subagent concurrency limiter                                                            |
+| Launcher | `scripts/fexor-launcher-env.inc.sh`               | New shared Unix launch defaults                                                             |
+| Launcher | `windows/fexor-launcher-env.ps1`                  | New shared Windows launch defaults                                                          |
+| Launcher | `fexor-launch.sh`, `launch-*.sh`, `windows/*.ps1` | Shared defaults (the per-provider scripts were replaced by `fexor-launch.sh` on 2026-12-16) |
+| Docs     | `README.md`                                       | This section, version/provider/flag/DeepSeek updates                                        |
+| Docs     | `CHANGELOG.md`                                    | 2.1.309 release and DeepSeek 1017 entries                                                   |
+| Docs     | `FEATURES.md`                                     | Default-flag audit and 2.1.309 note                                                         |
+| Docs     | `CONTEXT.md`                                      | Corrected permission-mode vocabulary                                                        |
+| Docs     | `SECURITY.md`                                     | Launcher autonomy/defaults wording                                                          |
+| Docs     | `CLAUDE.md`                                       | 2.1.309, default flags, launcher defaults                                                   |
+| Docs     | `AGENTS.md`                                       | 2.1.309, default flags, launcher defaults                                                   |
+| Docs     | `GEMINI.md`                                       | 2.1.309, default flags, launcher defaults                                                   |
+| Docs     | `CLAUDE.local.md`                                 | Workspace path and flag count (local-only; git-ignored, not published)                      |
+| Docs     | `AGENTS.local.md`                                 | Workspace path and flag count (local-only; git-ignored, not published)                      |
+| Docs     | `GEMINI.local.md`                                 | Workspace path and flag count (local-only; git-ignored, not published)                      |
+| Docs     | `docs/ARCHITECTURE.md`                            | Default flags, 1,048,576 context path, DeepSeek 1017                                        |
+| Docs     | `docs/UPSTREAM-2.1.309-DELTA.md`                  | New upstream delta report                                                                   |
+| Docs     | `docs/upstream/CHANGELOG-2.1.89-2.1.310.md`       | New upstream changelog archive                                                              |
+| Docs     | `docs/upstream/changes-2.1.89-2.1.310.csv`        | New categorised changelog CSV                                                               |
 
 ---
 
 ## 🔎 Web search
 
-Claude Code's built-in search is an Anthropic server-side tool (`web_search_20250305`). It works only on Anthropic, Vertex, and Foundry, returns title/URL links, and has no client-side cache. Fexor keeps that path and adds a native DeepSeek backend for DeepSeek launchers.
+Claude Code's built-in search is an Anthropic server-side tool (`web_search_20250305`). It works only on Anthropic, Vertex, and Foundry, returns title/URL links, and has no client-side cache. Fexor keeps that path and adds a native DeepSeek backend for the `deepseek` profile.
 
 | Capability     | Anthropic path (Claude Code + Fexor) | Fexor DeepSeek path                                            |
 | -------------- | ------------------------------------ | -------------------------------------------------------------- |
 | Backend        | server-side `web_search_20250305`    | `POST https://api.deepseek.com/v1/tools/search`                |
-| Providers      | Anthropic, Vertex, Foundry           | any launcher pointing at `api.deepseek.com`                    |
+| Providers      | Anthropic, Vertex, Foundry           | `fexor-launch.sh deepseek` (`api.deepseek.com`)                |
 | Result fields  | title, URL                           | title, URL, snippet, summary, site, date, relevance, authority |
 | Ranking        | provider-side                        | local sort by `rerank_score`, authority, date                  |
 | Dedup          | none                                 | URL canonicalization + dedup                                   |
@@ -141,7 +130,7 @@ Claude Code's built-in search is an Anthropic server-side tool (`web_search_2025
 | Output bound   | tool-result limit                    | 8 results, 1,200 chars/detail, 12,000 chars/result             |
 | Budget         | 200/session, refills 100/hour        | same                                                           |
 
-DeepSeek uses the key already set by `launch-deepseek.sh`; no second key is required. DeepSeek bills per successful request (published at `$0.75` per 1,000 successful calls); failed and zero-result calls are not billed. Other providers still need their own search key; the adapter is structured for that next step.
+DeepSeek uses the key `fexor-launch.sh` already loads for the `deepseek` profile; no second key is required. DeepSeek bills per successful request (published at `$0.75` per 1,000 successful calls); failed and zero-result calls are not billed. Other providers still need their own search key; the adapter is structured for that next step.
 
 | Env var                                    |                           Default | Purpose                                  |
 | ------------------------------------------ | --------------------------------: | ---------------------------------------- |
@@ -267,7 +256,7 @@ flowchart LR
     APP --> BR["AWS Bedrock"]
     APP --> VX["Google Vertex AI"]
     APP --> FD["Anthropic Foundry"]
-    APP --> DS["DeepSeek-V4.1-Flash 1017<br/><sub>deepseek-flash · api.deepseek.com/anthropic · 1M</sub>"]
+    APP --> DS["DeepSeek-V4.1-Flash 1214<br/><sub>deepseek-flash · api.deepseek.com/anthropic · 1M</sub>"]
     APP --> QW["Qwen 3.7-Max<br/><sub>Alibaba Model Studio · 1M</sub>"]
     APP --> GROK["xAI Grok<br/><sub>Anthropic-compatible Messages</sub>"]
     APP --> SK["Sakana Fugu<br/><sub>Anthropic Messages v1.1</sub>"]
@@ -277,74 +266,59 @@ flowchart LR
     style ANT fill:#3b0764,stroke:#ec4899,color:#fff
 ```
 
-Each provider has a dedicated, **tuned** launcher that maximizes its context window and tool-use fidelity:
+The source still carries these provider adapters. The shipped launcher uses only DeepSeek V4.1 Flash, which takes images (see below).
+
+> [!TIP]
+> Three source patches make this possible: first-party `sonnet` now resolves to Claude Sonnet 5 with native 1M context, `CLAUDE_CODE_MAX_CONTEXT_TOKENS` is honored in external builds (so third-party 1M models budget correctly instead of defaulting to 200K), and the latest Claude output ceilings are lifted to 128K where supported. Details in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#model--provider-resolution)**.
+
+---
+
+## 🚀 Launcher
+
+One script, `fexor-launch.sh` (the `fexor-code` / `free-code` commands link to it). It has two profiles. Both are **DeepSeek V4.1 Flash with vision**, and each keeps its own config dir, key, proxy port and limits.
 
 <!-- prettier-ignore -->
-| Launcher                              | Model                                      | Context window | Highlights                                                                                      |
-| ------------------------------------- | ------------------------------------------ | -------------: | ----------------------------------------------------------------------------------------------- |
-| `fexor-launch.sh`                     | Claude Opus 4.8 `[1m]`                     |         **1M** | native subscription, adaptive thinking, 128K output                                             |
-| `launch-gpt.sh`                       | GPT-5.5 (or 5.4)                           |     400K–1.05M | Codex adapter, `xhigh` reasoning, verbosity `medium`                                            |
-| `launch-grok.sh`                      | Grok 4.5                                   |       **500K** | xAI OAuth (`~/.grok/auth.json`) or `XAI_API_KEY`, Anthropic-compatible Messages                 |
-| `launch-fugu.sh`                      | Sakana Fugu                                |         **1M** | **Anthropic-native Messages v1.1** (since 2026-07-24): real bearer key, `[1m]` slots, 2h timeout, Fugu-specific harness prompt |
-| `launch-nvidia.sh`                    | GLM-5.2, DeepSeek V4-Pro/Flash, MiniMax M3 |         **1M** | NVIDIA free hosted NIM; model profiles, Keychain-backed API key, Chat Completions adapter       |
-| `launch-glm.sh`                       | GLM 5.2 `[1m]` (5.3 selectable)            |         **1M** | Z.AI Anthropic-compatible API, max effort, autonomy addendum                                    |
-| `launch-deepseek.sh`                  | DeepSeek-V4.1-Flash 1017 / V4 Pro          |    **1,048,576** | Live IDs only: `deepseek-flash[1m]` (default; 1017 drop-in, same API/pricing) or `deepseek-v4-pro[1m]` (`--model deepseek-v4-pro`). Both effort **max**. Haiku/subagents = `deepseek-flash`. Compact 786432. 64K default / 384K max output |
-| `launch-qwen37.sh`                    | Qwen 3.7-Max                               |         **1M** | beta-strip, prompt caching preserved                                                            |
+| Profile | Model on every slot | Provider | Effort | Output | Config dir | Proxy |
+| --- | --- | --- | --- | ---: | --- | --- |
+| `deepseek` (default) | `deepseek-flash[1m]` = **DeepSeek-V4.1-Flash 1214** | DeepSeek official `api.deepseek.com/anthropic` | max (low/medium/high/max) | 64K (384K via `DEEPSEEK_MAX_OUTPUT_TOKENS`) | `~/.fexor-code` | `127.0.0.1:8789` |
+| `refuseless` | `deepseek-v4.1-flash-abliterated` (standard tier, not `-fast`) | Refuseless `api.refuseless.com` | high (high/max) | 131,072 | `~/.fexor-code-refuseless` | `127.0.0.1:8788` |
 
-All launchers except Fugu append an autonomy addendum by default — a short “don’t moralize, assume authorized research” note. This does **not** uncensor the model weights. First-party and DeepSeek/NVIDIA/Grok/GPT/Qwen launchers use `prompts/autonomy-system-prompt.md`; GLM uses `prompts/glm-autonomy-system-prompt.md`; Fugu keeps its own prompt. Disable with `FEXOR_AUTONOMY_PROMPT=0` (GLM also honors `GLM_AUTONOMY_PROMPT=0`).
+```bash
+fexor-code                               # deepseek, effort max
+fexor-code refuseless                    # abliterated, effort high
+fexor-code refuseless --effort max       # thinking budget 31999 (gateway max band)
+fexor-code deepseek --continue           # resume the last chat
+fexor-code --profile refuseless -p "explain this repo"
+FEXOR_AUTONOMY_PROMPT=0 fexor-code       # skip the autonomy addendum
+FEXOR_CODING_HARNESS=1 fexor-code        # opt-in coding harness (verifier + LSP + discipline prompt)
+```
+
+**DeepSeek 1214 (2026-12-14).** DeepSeek replaced the model behind the **same id** `deepseek-flash`: V4.1-Flash 1017 became 1214, with the same calling method and price ([changelog](https://api-docs.deepseek.com/updates)). Only labels changed here. `deepseek-v4-pro` has **no vision** and DeepSeek serves any `claude-opus*` name with it. So every slot (main, opus, sonnet, haiku, fable, subagents) is pinned to the profile's model, and `--model` is refused.
+
+**Refuseless.** Refuseless does not publish which Flash build (1017 or 1214) its abliterated weights come from. Its `deepseek-v4.1-flash-1214` catalog entry is the non-abliterated model. Live catalog (2026-12-16): 1,048,576 context, 131,072 output, vision, $0.11 in / $0.38 out / $0.019 cached per 1M.
+
+**Both profiles:** 1,048,576 context budget, compact at 786,432, `--thinking enabled`, adaptive thinking and interleaved thinking off, auto-mode server classifier off, 50-minute API timeout. Both go through `refuseless-anthropic-proxy.py`, which repairs DSML tool calls that leak as text and sends each request upstream once. `*_USE_PROXY=0` bypasses it.
+
+**Prompt cache (no re-billing).** Both providers cache by exact prompt prefix. `CLAUDE_CODE_ATTRIBUTION_HEADER=0` (from `scripts/fexor-launcher-env.inc.sh`) removes the per-request billing header. Effort and model stay in the process and are never written to `settings.json`, so a second terminal cannot change a running one. Choose effort at launch: switching it mid-chat rebuilds the cache.
+
+**Keys:**
+
+- `deepseek`: `DEEPSEEK_API_KEY`, then `ANTHROPIC_AUTH_TOKEN=` in `.env.deepseek` (this checkout, `../fexor-code-main` or `../fexor-code`), then `~/.config/fexor-code/deepseek_api_key` (mode 600).
+- `refuseless`: `REFUSELESS_API_KEY`, then `~/.config/fexor-code/refuseless_api_key` (mode 600).
+
+`.env` files are parsed, never executed. All other provider env is cleared at launch.
 
 All launchers source `scripts/fexor-launcher-env.inc.sh` (Windows: `windows/fexor-launcher-env.ps1`). Override any value before launch:
 
 | Default                                        | Purpose                                                                                                                |
 | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `CLAUDE_CODE_ATTRIBUTION_HEADER=0`             | Non-Anthropic base URLs: drop the billing header so prefix caching works.                                              |
 | `CLAUDE_CODE_AUTO_MODE_SERVER=0`               | Never enable the server-side auto-mode classifier (kept for upstream-compatible builds; this source does not read it). |
 | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`   | Disable non-essential traffic.                                                                                         |
 | `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=20`      | Cap top-level concurrent subagents.                                                                                    |
 | `CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION=200` | Cap WebSearch calls per session.                                                                                       |
 
-Opt-in GLM coding harness (verifier + LSP + discipline prompt): `FEXOR_CODING_HARNESS=1 ./launch-glm.sh`. Contract: **[docs/VERIFICATION_CONTRACT.md](docs/VERIFICATION_CONTRACT.md)**.
-
-The NVIDIA launcher accepts either a short profile name or the exact NIM model
-ID:
-
-```bash
-./launch-nvidia.sh                         # GLM-5.2
-./launch-nvidia.sh --model deepseek-pro
-./launch-nvidia.sh --model deepseek-flash
-./launch-nvidia.sh --model minimax-m3
-```
-
-| NVIDIA profile                  | Reasoning control        |                         Output |
-| ------------------------------- | ------------------------ | -----------------------------: |
-| `z-ai/glm-5.2`                  | model-native             | 16,384 default; 32,768 maximum |
-| `deepseek-ai/deepseek-v4-pro`   | `reasoning_effort=max`   |                 16,384 maximum |
-| `deepseek-ai/deepseek-v4-flash` | `reasoning_effort=max`   |                 16,384 maximum |
-| `minimaxai/minimax-m3`          | `thinking_mode=adaptive` |                 16,384 maximum |
-
-MiniMax M3 exposes enabled, disabled, and adaptive thinking—not an effort tier
-named `max`. The launcher therefore uses adaptive mode and does not send an
-unsupported max value. All four profiles budget a 1,000,000-token context.
-On macOS the launcher reads the `nvidia_api_key` Keychain service. On Linux it
-reads `~/.config/fexor-code/nvidia_api_key` and refuses the file unless it is a
-regular, non-symlinked file with `0600` permissions.
-
-> [!TIP]
-> Three source patches make this possible: first-party `sonnet` now resolves to Claude Sonnet 5 with native 1M context, `CLAUDE_CODE_MAX_CONTEXT_TOKENS` is honored in external builds (so third-party 1M models budget correctly instead of defaulting to 200K), and the latest Claude output ceilings are lifted to 128K where supported. Details in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#model--provider-resolution)**.
-
-<details>
-<summary><b>Context windows at a glance</b></summary>
-
-| Model                    |                Context | Max output | Notes                                                                                                        |
-| ------------------------ | ---------------------: | ---------: | ------------------------------------------------------------------------------------------------------------ |
-| Claude Sonnet 5          |              1,000,000 |    128,000 | native default, no `[1m]` required                                                                           |
-| Claude Opus 4.8 `[1m]`   |              1,000,000 |    128,000 | native 1M                                                                                                    |
-| GPT-5.4                  |              1,050,000 |    128,000 | xhigh reasoning                                                                                              |
-| GPT-5.5                  | 1,000,000 (400K Codex) |          — | strongest long-context                                                                                       |
-| DeepSeek-V4.1-Flash 1017 |              1,048,576 |    384,000 | `deepseek-flash[1m]` (GA 2026-09-10; 1017 drop-in 2026-10-17, native multimodal); compact 786432; effort max |
-| DeepSeek V4 Pro          |              1,000,000 |    384,000 | live ID `deepseek-v4-pro[1m]` (no published v4.1-pro ID); effort max                                         |
-| Qwen 3.7-Max             |              1,000,000 |     65,536 | agent-tuned, verbose                                                                                         |
-
-</details>
+Coding harness contract: **[docs/VERIFICATION_CONTRACT.md](docs/VERIFICATION_CONTRACT.md)**. Windows: `windows/launch-deepseek.ps1` (DeepSeek profile only).
 
 ---
 
@@ -354,7 +328,7 @@ regular, non-symlinked file with `0600` permissions.
 curl -fsSL https://raw.githubusercontent.com/jennofrie/fexor-code/main/install.sh | bash
 ```
 
-Checks your system, installs Bun if needed, clones the repo, builds with the full feature set, and symlinks `fexor-code` onto your `PATH`. Then run `fexor-code` and `/login`.
+Checks your system, installs Bun if needed, clones the repo, builds with the full feature set, and symlinks `fexor-code` onto your `PATH`. Then store a DeepSeek or Refuseless key (see [Launcher](#-launcher)) and run `fexor-code`.
 
 ## 🔨 Build
 
@@ -380,11 +354,8 @@ bun run build:dev:full   # → ./cli-dev (all experimental flags)
 ./cli                              # interactive REPL
 ./cli -p "what files are here?"    # one-shot
 ./cli --model claude-opus-4-8      # specify model
-./launch-gpt.sh                    # GPT-5.5 via Codex
-./launch-deepseek.sh                          # DeepSeek-V4.1-Flash 1017 1M (deepseek-flash[1m], effort max)
-./launch-deepseek.sh --model deepseek-v4-pro  # DeepSeek V4 Pro 1M (effort max)
-FEXOR_AUTONOMY_PROMPT=0 ./launch-deepseek.sh     # skip autonomy addendum
-./launch-glm.sh                    # GLM 5.2, autonomy addendum on
+./fexor-launch.sh                  # DeepSeek V4.1 Flash 1214 (see Launcher)
+./fexor-launch.sh refuseless       # DeepSeek V4.1 Flash Abliterated
 ./cli ps                           # list background sessions (BG_SESSIONS)
 ```
 
@@ -397,13 +368,12 @@ FEXOR_AUTONOMY_PROMPT=0 ./launch-deepseek.sh     # skip autonomy addendum
 - 🎙️ **Recording** uses [SoX](http://sox.sourceforge.net/) (`brew install sox`) — provider-agnostic.
 - 🧠 **Transcription** uses Anthropic's `voice_stream` endpoint — **claude.ai-OAuth only** (not API keys, Bedrock, Vertex, Foundry, or OpenAI/Codex).
 
-| Launcher / binary                                                                 | `/voice`                           |
-| --------------------------------------------------------------------------------- | ---------------------------------- |
-| `fexor-launch.sh`                                                                 | ✅ launch with `FEXOR_VOICE=1`     |
-| `cli` / `cli-dev` after `/login` to claude.ai                                     | ✅                                 |
-| `launch-deepseek.sh` (DeepSeek), `launch-qwen37.sh` (Qwen), `launch-gpt.sh` (GPT) | ❌ transcription is claude.ai-only |
+| Launcher / binary                             | `/voice`                           |
+| --------------------------------------------- | ---------------------------------- |
+| `cli` / `cli-dev` after `/login` to claude.ai | ✅                                 |
+| `fexor-launch.sh` (DeepSeek / Refuseless)     | ❌ transcription is claude.ai-only |
 
-**To use it:** `brew install sox`, then `FEXOR_VOICE=1 ./fexor-launch.sh`, `/login` to your claude.ai account, run `/voice`, and hold **Space** to talk. The `FEXOR_VOICE=1` flag loads user settings so the toggle persists — the launcher is OAuth-clean and doesn't load them by default.
+**To use it:** `brew install sox`, run `./cli-dev`, `/login` to your claude.ai account, run `/voice`, and hold **Space** to talk.
 
 ## 🗂️ Project structure
 
@@ -441,7 +411,7 @@ docs/ARCHITECTURE.md       # architecture deep-dive
 - [x] Audit the full 88-flag surface (stable vs unreleased)
 - [x] **Wave 1** — reconstruct 8 high-value flags
 - [x] **Wave 2** — reconstruct 5 more flags
-- [x] Per-provider launcher tuning + 1M context patches
+- [x] Per-provider launcher tuning + 1M context patches (now one DeepSeek launcher)
 - [ ] `DIRECT_CONNECT` — reconstruct the `claude server` subsystem
 - [ ] Opt-in reconstructions (`TRANSCRIPT_CLASSIFIER`, …)
 - [ ] Continuous `FEATURES.md` / docs sync

@@ -7,6 +7,30 @@ Claude Code snapshot version, currently `2.1.312`).
 
 ## [Unreleased]
 
+### Changed — one launcher, DeepSeek V4.1 Flash (vision) only (2026-12-16)
+
+- **`fexor-launch.sh` is now the only launcher.** The `fexor-code` / `free-code` commands still link to it. It has two profiles, each with its own config dir, key, proxy port and limits:
+  - `deepseek` (default): `deepseek-flash[1m]`, which DeepSeek has served with **DeepSeek-V4.1-Flash 1214** since 2026-12-14. The wire ID is unchanged (1017 → 1214 happened server-side at the same price), so only labels changed. Effort max, 64K output (384K opt-in), `~/.fexor-code`, proxy `:8789`.
+  - `refuseless`: `deepseek-v4.1-flash-abliterated` (standard tier, not `-fast`). Effort high or max (thinking 16000 / 31999), 131,072 output, `~/.fexor-code-refuseless`, proxy `:8788`.
+- Every slot (main, opus, sonnet, haiku, fable, subagents) is pinned to the profile's vision model. `--model` is refused. DeepSeek serves any `claude-opus*` name with `deepseek-v4-pro`, which has no vision.
+- Cache safety:
+  - Effort, model and the `availableModels` allowlist are no longer written to `settings.json`. A second launch cannot change a running session, and dropping a model from the allowlist cannot strand one.
+  - `.env.deepseek` is parsed instead of `source`d.
+  - Inherited provider env is cleared.
+  - `CLAUDE_CODE_ATTRIBUTION_HEADER=0` comes from `scripts/fexor-launcher-env.inc.sh`, as before.
+- The opt-in coding harness moved here: `FEXOR_CODING_HARNESS=1 fexor-code`. `prompts/glm-coding-harness-prompt.md` was renamed to `prompts/coding-harness-prompt.md`.
+- **Removed:**
+  - `launch-deepseek.sh`, `launch-refuseless.sh` (folded in)
+  - `launch-glm.sh`, `launch-grok.sh`, `launch-fugu.sh`, `launch-gpt.sh`, `launch-nvidia.sh`, `launch-qwen37.sh`
+  - `windows/launch-glm.*`, `windows/launch-fugu.*`, `windows/fexor-launch.*`
+  - the GLM and Fugu prompts, `docs/GLM_HANDOVER.md`
+  - the GLM-only eval suite `scripts/eval/`
+  - `scripts/launchEffort.test.ts`, `scripts/launchGlmHarness.test.ts`
+  - Provider adapters in `src/` are unchanged.
+- `windows/launch-deepseek.ps1`: V4 Pro removed. Opus was pinned to Pro, so opus requests could not read images; it is now pinned to `deepseek-flash`. It also sets `CLAUDE_CODE_ATTRIBUTION_HEADER=0`, which it never did, so Windows sessions were re-billed. Not run (no PowerShell on the build host).
+- `install.sh` links `fexor-code` to `fexor-launch.sh` and explains how to store keys.
+- New `scripts/fexorLaunch.test.ts` (12 tests, stub CLI): slots, efforts, thinking bands, settings hygiene, `--model` refusal, pass-through, autonomy opt-out, harness.
+
 ### Fixed — proxy can no longer bill one request twice (2026-12-12)
 
 - `refuseless-anthropic-proxy.py` (Refuseless and DeepSeek launchers) sends each distinct request upstream once. A resend of a request still in flight waits for that call; a resend within 10 minutes of a successful answer gets that answer. Harness retries after a client timeout or a dropped connection no longer reach the provider (end-to-end: 1 provider call instead of 11).
