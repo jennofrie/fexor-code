@@ -57,6 +57,10 @@ die() { print -r -- "[fexor-launch] ERROR: $*" >&2; exit 1; }
 # proot (Kali on Android) brings /tmp up as 0777 without the sticky bit, and
 # the CLI then disables cross-session messaging. Restore 1777 if needed.
 if [[ -d /tmp && ! -k /tmp && -w /tmp ]]; then chmod 1777 /tmp 2>/dev/null || true; fi
+# Root hosts (Kali under proot runs everything as root): the CLI refuses
+# --dangerously-skip-permissions / bypassPermissions as root unless IS_SANDBOX=1.
+# Only set it for root, and never override an explicit value.
+if (( EUID == 0 )) && [[ -z "${IS_SANDBOX:-}" ]]; then export IS_SANDBOX=1; fi
 
 has_arg() {
   local needle="$1"

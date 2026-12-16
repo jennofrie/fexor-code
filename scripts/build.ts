@@ -149,13 +149,18 @@ for (let i = 0; i < args.length; i += 1) {
 }
 const features = [...featureSet];
 
-const outfile = compile
-  ? dev
-    ? "./dist/cli-dev"
-    : "./dist/cli"
-  : dev
-    ? "./cli-dev"
-    : "./cli";
+// Cross-compile: FEXOR_BUILD_TARGET=bun-linux-arm64 (any Bun --target). The
+// binary gets the target as a suffix so the host's ./cli-dev is never replaced.
+const buildTarget = process.env.FEXOR_BUILD_TARGET?.trim() || "bun";
+const targetSuffix = buildTarget === "bun" ? "" : `-${buildTarget}`;
+const outfile =
+  (compile
+    ? dev
+      ? "./dist/cli-dev"
+      : "./dist/cli"
+    : dev
+      ? "./cli-dev"
+      : "./cli") + targetSuffix;
 const buildTime = new Date().toISOString();
 const version = dev ? getDevVersion(pkg.version) : pkg.version;
 const temporaryOutfile = createAtomicOutputPath(outfile);
@@ -246,7 +251,7 @@ const cmd = [
   "./src/entrypoints/cli.tsx",
   "--compile",
   "--target",
-  "bun",
+  buildTarget,
   "--format",
   "esm",
   "--outfile",

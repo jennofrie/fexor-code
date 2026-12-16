@@ -3,6 +3,8 @@ node_modules/
 dist/
 /cli
 /cli-dev
+/cli-bun-*
+/cli-dev-bun-*
 openclaw/
 .env
 .env.*

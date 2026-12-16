@@ -306,7 +306,7 @@ FEXOR_CODING_HARNESS=1 fexor-code        # opt-in coding harness (verifier + LSP
 - `deepseek`: `DEEPSEEK_API_KEY`, then `ANTHROPIC_AUTH_TOKEN=` in `.env.deepseek` (this checkout, `../fexor-code-main` or `../fexor-code`), then `~/.config/fexor-code/deepseek_api_key` (mode 600).
 - `refuseless`: `REFUSELESS_API_KEY`, then `~/.config/fexor-code/refuseless_api_key` (mode 600).
 
-`.env` files are parsed, never executed. All other provider env is cleared at launch.
+`.env` files are parsed, never executed. As root (for example Kali under proot), the launcher sets `IS_SANDBOX=1`, so `--dangerously-skip-permissions` is accepted. The CLI otherwise refuses it for root. All other provider env is cleared at launch.
 
 All launchers source `scripts/fexor-launcher-env.inc.sh` (Windows: `windows/fexor-launcher-env.ps1`). Override any value before launch:
 
@@ -347,6 +347,8 @@ bun run build:dev:full   # → ./cli-dev (all experimental flags)
 | `bun run build:dev:full`                 | `./cli-dev`  | **all 49 experimental flags** |
 | `bun run compile`                        | `./dist/cli` | alternative output path       |
 | `bun run ./scripts/build.ts --feature=X` | custom       | enable specific flags         |
+
+Cross-compile for another platform (for example the Kali arm64 box) with `FEXOR_BUILD_TARGET=bun-linux-arm64 bun run build:dev:full`. That writes `./cli-dev-bun-linux-arm64` and leaves the host `./cli-dev` alone. Copy it to the target checkout as `cli-dev`.
 
 ## ▶️ Usage
 

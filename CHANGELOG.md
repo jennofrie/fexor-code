@@ -7,6 +7,12 @@ Claude Code snapshot version, currently `2.1.312`).
 
 ## [Unreleased]
 
+### Added — root sandboxes and cross-compiling (2026-12-16)
+
+- `fexor-launch.sh` sets `IS_SANDBOX=1` when run as root (unless already set). Kali under proot runs as root, and the CLI refuses `--dangerously-skip-permissions` / `bypassPermissions` for root without it.
+- `fexor-launch.sh` restores the sticky bit on `/tmp` on proot hosts (97e7e30).
+- `FEXOR_BUILD_TARGET=<bun target>` cross-compiles, for example `bun-linux-arm64` for the Kali box. The output gets the target as a suffix (`./cli-dev-bun-linux-arm64`), so the host binary is never replaced. Ignored by git.
+
 ### Changed — one launcher, DeepSeek V4.1 Flash (vision) only (2026-12-16)
 
 - **`fexor-launch.sh` is now the only launcher.** The `fexor-code` / `free-code` commands still link to it. It has two profiles, each with its own config dir, key, proxy port and limits:
