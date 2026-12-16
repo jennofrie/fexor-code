@@ -157,7 +157,7 @@ describe("fexor-launch.sh deepseek (default)", () => {
 });
 
 describe("fexor-launch.sh refuseless", () => {
-  test("pins every slot to the standard abliterated model at effort high", async () => {
+  test("pins every slot to the fast abliterated model at effort high", async () => {
     const run = await launch(["refuseless"]);
     expect(run.code).toBe(0);
     for (const slot of [
@@ -165,7 +165,7 @@ describe("fexor-launch.sh refuseless", () => {
       "ANTHROPIC_DEFAULT_HAIKU_MODEL",
       "CLAUDE_CODE_SUBAGENT_MODEL",
     ]) {
-      expect(run.env[slot]).toBe("deepseek-v4.1-flash-abliterated");
+      expect(run.env[slot]).toBe("deepseek-v4.1-flash-abliterated-fast");
     }
     expect(run.env.CLAUDE_CODE_EFFORT_LEVEL).toBe("high");
     expect(run.env.MAX_THINKING_TOKENS).toBe("16000");

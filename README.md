@@ -281,7 +281,7 @@ One script, `fexor-launch.sh` (the `fexor-code` / `free-code` commands link to i
 | Profile | Model on every slot | Provider | Effort | Output | Config dir | Proxy |
 | --- | --- | --- | --- | ---: | --- | --- |
 | `deepseek` (default) | `deepseek-flash[1m]` = **DeepSeek-V4.1-Flash 1214** | DeepSeek official `api.deepseek.com/anthropic` | max (low/medium/high/max) | 64K (384K via `DEEPSEEK_MAX_OUTPUT_TOKENS`) | `~/.fexor-code` | `127.0.0.1:8789` |
-| `refuseless` | `deepseek-v4.1-flash-abliterated` (standard tier, not `-fast`) | Refuseless `api.refuseless.com` | high (high/max) | 131,072 | `~/.fexor-code-refuseless` | `127.0.0.1:8788` |
+| `refuseless` | `deepseek-v4.1-flash-abliterated-fast` (fast tier) | Refuseless `api.refuseless.com` | high (high/max) | 131,072 | `~/.fexor-code-refuseless` | `127.0.0.1:8788` |
 
 ```bash
 fexor-code                               # deepseek, effort max
@@ -295,7 +295,7 @@ FEXOR_CODING_HARNESS=1 fexor-code        # opt-in coding harness (verifier + LSP
 
 **DeepSeek 1214 (2026-12-14).** DeepSeek replaced the model behind the **same id** `deepseek-flash`: V4.1-Flash 1017 became 1214, with the same calling method and price ([changelog](https://api-docs.deepseek.com/updates)). Only labels changed here. `deepseek-v4-pro` has **no vision** and DeepSeek serves any `claude-opus*` name with it. So every slot (main, opus, sonnet, haiku, fable, subagents) is pinned to the profile's model, and `--model` is refused.
 
-**Refuseless.** Refuseless does not publish which Flash build (1017 or 1214) its abliterated weights come from. Its `deepseek-v4.1-flash-1214` catalog entry is the non-abliterated model. Live catalog (2026-12-16): 1,048,576 context, 131,072 output, vision, $0.11 in / $0.38 out / $0.019 cached per 1M.
+**Refuseless.** Since 2026-12-16 the profile uses the fast tier, `deepseek-v4.1-flash-abliterated-fast`, which Refuseless's site lists as the 1214 build (the API catalog does not name the build). Live catalog (2026-12-16): 1,048,576 context, 131,072 output, vision, $0.12 in / $0.45 out / $0.025 cached per 1M. The standard tier `deepseek-v4.1-flash-abliterated` ($0.11 / $0.38 / $0.019) is no longer used. The catalog's `deepseek-v4.1-flash-1214` is the non-abliterated model.
 
 **Both profiles:** 1,048,576 context budget, compact at 786,432, `--thinking enabled`, adaptive thinking and interleaved thinking off, auto-mode server classifier off, 50-minute API timeout. Both go through `refuseless-anthropic-proxy.py`, which repairs DSML tool calls that leak as text and sends each request upstream once. `*_USE_PROXY=0` bypasses it.
 

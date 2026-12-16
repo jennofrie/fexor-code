@@ -6,9 +6,9 @@
 #   deepseek    (default) DeepSeek official API, model id deepseek-flash,
 #               served by DeepSeek-V4.1-Flash-1214 since 2026-12-14 (same id
 #               and price as 1017; DeepSeek swapped the model behind it).
-#   refuseless  Refuseless deepseek-v4.1-flash-abliterated (standard tier,
-#               not -fast). Refuseless does not say whether these abliterated
-#               weights are the 1017 or the 1214 build.
+#   refuseless  Refuseless deepseek-v4.1-flash-abliterated-fast (fast tier,
+#               default since 2026-12-16). Refuseless's site lists the fast
+#               tier as the 1214 build; its API catalog does not name the build.
 #
 # Both are vision models. Every slot (main, opus, sonnet, haiku, fable,
 # subagents) is pinned to the profile's model. On DeepSeek an unpinned
@@ -205,10 +205,10 @@ if [[ "$PROFILE" == deepseek ]]; then
   export CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1
 else
   export CLAUDE_CONFIG_DIR="${FEXOR_REFUSELESS_CONFIG_DIR:-$HOME/.fexor-code-refuseless}"
-  MODEL_MAIN="deepseek-v4.1-flash-abliterated"
+  MODEL_MAIN="deepseek-v4.1-flash-abliterated-fast"
   MODEL_BARE="$MODEL_MAIN"
-  MODEL_NAME="DeepSeek V4.1 Flash Abliterated"
-  MODEL_DESC="DeepSeek V4.1 Flash Abliterated (Refuseless standard) - vision, 1M context, 128K out"
+  MODEL_NAME="DeepSeek V4.1 Flash Abliterated Fast"
+  MODEL_DESC="DeepSeek V4.1 Flash Abliterated Fast (Refuseless fast tier) - vision, 1M context, 128K out"
   UPSTREAM_BASE="${REFUSELESS_BASE_URL:-https://api.refuseless.com}"
   PROXY_PORT="${REFUSELESS_PROXY_PORT:-8788}"
   USE_PROXY="${REFUSELESS_USE_PROXY:-1}"

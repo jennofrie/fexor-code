@@ -7,6 +7,10 @@ Claude Code snapshot version, currently `2.1.312`).
 
 ## [Unreleased]
 
+### Changed — Refuseless uses the fast tier (2026-12-16)
+
+- The `refuseless` profile now pins `deepseek-v4.1-flash-abliterated-fast` on every slot instead of the standard `deepseek-v4.1-flash-abliterated`. Refuseless's site lists the fast tier as the 1214 build. Limits are unchanged: vision, 1,048,576 context, 131,072 output, effort high or max (thinking 16000 / 31999). Price per 1M: $0.12 in / $0.45 out / $0.025 cached, up from $0.11 / $0.38 / $0.019.
+
 ### Added — root sandboxes and cross-compiling (2026-12-16)
 
 - `fexor-launch.sh` sets `IS_SANDBOX=1` when run as root (unless already set). Kali under proot runs as root, and the CLI refuses `--dangerously-skip-permissions` / `bypassPermissions` for root without it.

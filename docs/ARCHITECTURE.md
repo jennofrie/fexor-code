@@ -120,7 +120,7 @@ The launcher (`fexor-launch.sh`) has two profiles, both DeepSeek V4.1 Flash
 with vision. `deepseek` (default) uses `deepseek-flash[1m]`, served by
 V4.1-Flash 1214 since 2026-12-14, with haiku/subagents on `deepseek-flash`,
 effort `max` and 64K output (384K through `DEEPSEEK_MAX_OUTPUT_TOKENS=384000`).
-`refuseless` uses `deepseek-v4.1-flash-abliterated` on every slot, effort
+`refuseless` uses `deepseek-v4.1-flash-abliterated-fast` (fast tier) on every slot, effort
 `high`, and 131,072 output. Both pin opus/sonnet/fable as well: DeepSeek serves
 `claude-opus*` names with `deepseek-v4-pro`, which has no vision. Both compact at 786432. Client-side budgeting uses `CLAUDE_CODE_MAX_CONTEXT_TOKENS=1048576`
 because this snapshot's native-1M table does not know DeepSeek.
