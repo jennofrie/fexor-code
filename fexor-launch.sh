@@ -202,7 +202,7 @@ if [[ "$PROFILE" == deepseek ]]; then
   # DeepSeek's documented thinking budget for this profile; interleaving is
   # off, so keep output headroom above it.
   export MAX_THINKING_TOKENS=32000
-  export CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1
+  [[ "${FEXOR_RECOVERY_MODE:-}" == compatibility ]] || export CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1
 else
   export CLAUDE_CONFIG_DIR="${FEXOR_REFUSELESS_CONFIG_DIR:-$HOME/.fexor-code-refuseless}"
   MODEL_MAIN="deepseek-v4.1-flash-abliterated-fast"
@@ -221,7 +221,7 @@ else
   TOKEN="$REFUSELESS_KEY_ENV"
   [[ -z "$TOKEN" ]] && TOKEN="$(key_from_file "$KEY_FILE")"
   [[ -n "$TOKEN" ]] || die "Refuseless key not found. Store it with: install -m 600 /dev/stdin \"$KEY_FILE\""
-  export CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1
+  [[ "${FEXOR_RECOVERY_MODE:-}" == compatibility ]] || export CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1
 fi
 
 export FEXOR_PROVIDER="$PROFILE"
@@ -391,4 +391,10 @@ FEXOR_BIN="$SCRIPT_DIR/cli-dev"
 
 print -r -- "[fexor-launch] profile=$PROFILE model=$MODEL_MAIN effort=$EFFORT thinking=$THINKING compact=$CLAUDE_CODE_AUTO_COMPACT_WINDOW out=$CLAUDE_CODE_MAX_OUTPUT_TOKENS config=$CLAUDE_CONFIG_DIR base=$ANTHROPIC_BASE_URL" >&2
 
+if [[ "${FEXOR_RECOVERY_MODE:-}" == compatibility ]]; then
+  print -r -- "[fexor-launch] compatibility recovery may incur a second generation charge" >&2
+fi
+if [[ "${passthrough[1]:-}" == workflow ]]; then
+  exec "$FEXOR_BIN" --fexor-workflow "${#args[@]}" "${args[@]}" "${passthrough[@]:1}"
+fi
 exec "$FEXOR_BIN" "${args[@]}" "${passthrough[@]}"

@@ -143,8 +143,12 @@ V4-Flash, and MiniMax M3 are capped at 16,384. The two DeepSeek profiles send
 2. `scripts/ensure-proxy.py` verifies protocol, upstream and duplicate suppression. The two loopback ports keep profile responses separate. Direct mode skips this process.
 3. `utils/providerCapabilities.ts` recognizes the official hostnames and profile-marked loopback connections. `services/api/claude.ts` preserves the representation of earlier turns, sorts MCP tools within existing MCP slots and omits Anthropic cache markers on both profiles. Only official Flash enables deferred declarations and references by default.
 4. `refuseless-anthropic-proxy.py` forwards native tool blocks incrementally, buffers text for DSML conversion and validates completion before publishing a replay. It coalesces identical requests in memory. A replay carries `x-fexor-replay: 1`. Failed owners release waiting callers.
-5. `services/api/withRetry.ts` distinguishes failures before connection and explicit retry signals from ambiguous generation failures. Both Flash profiles suppress streaming fallback even before tool dispatch. Other providers still have the dispatch guard.
+5. `services/api/withRetry.ts` distinguishes failures before connection and explicit retry signals from ambiguous generation failures. Flash suppresses speculative replacement by default. Compatibility mode permits one unhinted initial HTTP 500 retry or one pre-content EOF replacement, subject to cancellation and dispatch checks. Other providers still have the dispatch guard.
 6. On the Flash streaming path, final counters replace provisional values, including explicit zeroes. Terminal `message_stop` triggers accounting once. Local replays skip duplicate charges in the estimate. `utils/modelCost.ts` and `cost-tracker.ts` feed the `/cost` display.
+
+`utils/flashActivity.ts` keeps counters in memory by purpose. `QueryEngine.ts` applies final zeroes to headless results and accounts for a completed Flash fallback without a streaming stop event. See [Flash cost accounting](FLASH-CACHE.md).
+
+The separate `workflow` CLI path loads `services/workflows/command.ts` before interactive startup. `engine.ts` validates the staged plan and bounds worker starts. `store.ts` commits intent and completion in separate SQLite transactions under an exclusive owner lock. Map workers invoke the same compiled binary with the configured Flash defaults, tools disabled and session persistence off. See [workflow storage and recovery](WORKFLOWS.md).
 
 The provider controls prefix reuse and billing. A completed response in local memory and a persisted provider prefix have separate lifetimes.
 

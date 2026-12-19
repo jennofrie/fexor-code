@@ -311,6 +311,7 @@ than a single wrapper or asset.
 - `WEB_BROWSER_TOOL`
   Missing `src/tools/WebBrowserTool/WebBrowserTool.js`.
 - `WORKFLOW_SCRIPTS`
+  The [local workflow runner](docs/WORKFLOWS.md) operates independently of this flag.
   Fails first on `src/commands/workflows/index.js`, but there are more gaps:
   `tasks.ts` already expects `LocalWorkflowTask`, and `tools.ts` expects a
   real `WorkflowTool` implementation while only `WorkflowTool/constants.ts`

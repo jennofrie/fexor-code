@@ -642,6 +642,13 @@ export async function processMemoryFile(
     filePath,
   )
 
+  // A previously included path can be reached again via a symlinked parent.
+  if (isSymlink && processedPaths.has(normalizePathForComparison(resolvedPath))) {
+    processedPaths.add(normalizedPath)
+    const seen = loadedInstructions.get(processedPaths)
+    if (seen?.has(normalizePathForComparison(resolvedPath))) seen.add(normalizedPath)
+    return []
+  }
   processedPaths.add(normalizedPath)
   if (isSymlink) {
     processedPaths.add(normalizePathForComparison(resolvedPath))

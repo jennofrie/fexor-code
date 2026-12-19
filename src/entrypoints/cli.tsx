@@ -64,6 +64,14 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (args[0] === "workflow" || args[0] === "--fexor-workflow") {
+    const { workflowCommand } = await import("../services/workflows/command.js");
+    const wrapped = args[0] === "--fexor-workflow";
+    const start = wrapped ? 2 + Number(args[1]) : 1;
+    process.exitCode = await workflowCommand(args.slice(start), wrapped ? args.slice(2, start) : []);
+    return;
+  }
+
   // For all other paths, load the startup profiler
   const { profileCheckpoint } = await import("../utils/startupProfiler.js");
   profileCheckpoint("cli_entry");

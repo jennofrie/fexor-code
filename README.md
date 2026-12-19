@@ -6,7 +6,7 @@
 
 A terminal coding assistant for macOS, Ubuntu and Windows 11.
 
-[Flash profiles and caching](docs/FLASH-CACHE.md) · [Harness guide](docs/HARNESS.md) · [Changelog](CHANGELOG.md)
+[Flash profiles and caching](docs/FLASH-CACHE.md) · [Harness guide](docs/HARNESS.md) · [Workflows](docs/WORKFLOWS.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -78,11 +78,25 @@ On Windows, add the checkout's `windows` directory to your user PATH and open a 
 
 See the [harness guide](docs/HARNESS.md) for runtime switches, queue behavior, fixtures and known test gaps. The [optional coding verification contract](docs/VERIFICATION_CONTRACT.md) is separate from the default tool loop.
 
+## Resume a batch
+
+Use `workflow` for independent, read-only analysis. A plan can filter, deduplicate and combine inputs locally, then distribute the remaining items across model workers. The default is four active workers per run, configurable from 1 to 16. A local journal preserves confirmed answers. A worker interrupted before confirmation requires an explicit retry decision.
+
+Try the offline example from the repository after building.
+
+```sh
+./cli-dev workflow run trials/workflow-local.json --no-session-persistence
+```
+
+This returns `src/a.ts, src/b.ts` with zero model calls. See [workflow plans and recovery](docs/WORKFLOWS.md) for provider-backed maps, budgets, status, storage and cancellation.
+
 ## Caching and costs
 
 Use `/cost` to see **cached input, uncached input and estimated cost**. A new turn still sends history. Both services decide which matching prefixes qualify for a discount. Cached tokens can still incur charges.
 
-Fexor keeps earlier text blocks and MCP tool order stable. The local proxy combines identical concurrent requests and replays up to 32 completed responses for up to 10 minutes by default. Each profile suppresses automatic streaming fallback and ambiguous retries that could generate a second billable request. Check provider usage before manually repeating an interrupted turn.
+Fexor keeps earlier text blocks and MCP tool order stable. The local proxy combines identical concurrent requests and replays up to 32 completed responses for up to 10 minutes by default. Both profiles default to conservative recovery. Opting into `FEXOR_RECOVERY_MODE=compatibility` permits one replacement after a qualifying early cutoff or unhinted HTTP 500. A second generation can cost money.
+
+Flash uses local work labels by default. `/cost` groups attempts, retries and replays by purpose. Recent completed calls include the last eight characters of a request reference when available. Compare settled dashboard rows. A running request can show its full input size before final cache counters arrive.
 
 See [Flash caching and pricing](docs/FLASH-CACHE.md) for the distinction between provider cache hits and local replay, estimate limits and offline checks.
 
@@ -92,9 +106,11 @@ See [Flash caching and pricing](docs/FLASH-CACHE.md) for the distinction between
 python3 trials/proxy_stream_test.py
 bun run trials/wire.ts
 bun run trials/cache.ts
+bun test src/services/workflows/engine.test.ts
+python3 -B trials/workflow_loopback.py  # Unix launcher after a full build
 ```
 
-Use `python` for the first command on Windows. These checks use synthetic requests or loopback servers. The December 19 checks passed 18 proxy tests, 16 launcher and provider tests, and the request and accounting fixtures. The Ubuntu Bun suite recorded **184 passes and one failure** in the protected Bubblewrap snapshot. The same operation failed on the baseline. See [reproduction steps and limitations](docs/HARNESS.md#reproduce-on-ubuntu). Live billing and realized savings remain unverified.
+The macOS run passed **196 Bun tests** and **19 proxy tests**. Both compiled Flash profiles passed the loopback checks using dummy credentials. The prior Ubuntu suite recorded a Bubblewrap failure. Native Windows and Ubuntu still need this revision tested. See [verification details](docs/HARNESS.md#workflow-and-recovery-verification). Live billing and realized savings remain unverified.
 
 ## Search, context and voice
 
@@ -104,7 +120,7 @@ The official `deepseek` profile uses its existing credential to search directly 
 
 ### Context and build options
 
-The 2.1.312 release line includes token budgeting, compaction recovery and gateway effort fallback. Idle compaction is opt-in with `CLAUDE_CODE_SLEEP_COMPACT=1`. Its local timer cannot determine when a provider will evict a cached prefix. See the [integration history](CHANGELOG.md) for the original ports and tuning options.
+The 2.1.312 release line includes token budgeting, compaction recovery and gateway effort fallback. Idle compaction is opt-in with `CLAUDE_CODE_SLEEP_COMPACT=1`. A repeat idle compaction requires a context-size change of at least 5% and at least 1,024 tokens. Its local timer cannot determine when a provider will evict a cached prefix. See the [integration history](CHANGELOG.md) for the original ports and tuning options.
 
 The stable build enables five flags. The full development build enables 49, including `MCP_SKILLS`. See the [feature audit](FEATURES.md) and [architecture guide](docs/ARCHITECTURE.md) for details on compile-time flags, additional source adapters and the request loop.
 
@@ -113,7 +129,7 @@ The stable build enables five flags. The full development build enables 49, incl
 `/voice` (push-to-talk dictation) is compiled into every build, but it has two halves with different requirements:
 
 - 🎙️ **Recording** uses [SoX](http://sox.sourceforge.net/) (`brew install sox`) — provider-agnostic.
-- 🧠 **Transcription** uses Anthropic's `voice_stream` endpoint — **claude.ai-OAuth only** (not API keys, Bedrock, Vertex, Foundry, or OpenAI/Codex).
+- **Transcription** requires a claude.ai OAuth login for Anthropic's `voice_stream` endpoint.
 
 | Launcher / binary                             | `/voice`                           |
 | --------------------------------------------- | ---------------------------------- |
@@ -131,4 +147,4 @@ Fexor Code is an independent, source-available fork based on the Claude Code sou
 - [Release history](CHANGELOG.md)
 - [Historical 2.1.309 comparison](docs/UPSTREAM-2.1.309-DELTA.md)
 
-The repository carries no warranty.
+The [license](LICENSE) covers only original contributions controlled by Profexor. Upstream material and dependencies retain their own terms. The repository carries no warranty.

@@ -163,7 +163,7 @@ $env:CLAUDE_CODE_AUTO_MODE_SERVER = if ($env:CLAUDE_CODE_AUTO_MODE_SERVER) { $en
 $env:CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS = "1"
 $env:DISABLE_INTERLEAVED_THINKING = "1"
 $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
-$env:CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK = "1"
+if ($env:FEXOR_RECOVERY_MODE -ne "compatibility") { $env:CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK = "1" }
 $launchArgs = [System.Collections.Generic.List[string]]::new()
 $launchArgs.Add('--model'); $launchArgs.Add($selectedMain)
 if (-not (Has-Arg '--effort' $forward)) {
@@ -180,7 +180,16 @@ if (-not (Has-Arg '--append-system-prompt' $forward) -and
     $launchArgs.Add('--append-system-prompt-file'); $launchArgs.Add($autonomyPrompt)
 }
 
-$launchArgs.AddRange([string[]]$forward)
+if ($env:FEXOR_RECOVERY_MODE -eq "compatibility") {
+    [Console]::Error.WriteLine("Compatibility recovery may incur a second generation charge")
+}
+if ($forward.Count -gt 0 -and $forward[0] -ceq "workflow") {
+    $launchArgs.Insert(0, [string]$launchArgs.Count)
+    $launchArgs.Insert(0, '--fexor-workflow')
+    $launchArgs.AddRange([string[]]@($forward | Select-Object -Skip 1))
+} else {
+    $launchArgs.AddRange([string[]]$forward)
+}
 
 $cliBin = Join-Path (Split-Path $ScriptDir -Parent) "cli-dev.exe"
 if (-not (Test-Path $cliBin)) { $cliBin = Join-Path (Split-Path $ScriptDir -Parent) "cli-dev" }

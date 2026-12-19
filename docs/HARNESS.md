@@ -1,6 +1,6 @@
 # Fexor Code harness and verification
 
-The December 19 update covers the execution and review changes in `daaf0fb9`, provider cache handling in `168a071f` and Windows startup in `05c66e27`. The original comparison point is `0481a87`. See [Flash profiles and caching](FLASH-CACHE.md) for commands, credential lookup and billing limits. The fork’s release line remains 2.1.312. Local tests establish neither upstream parity nor live provider performance.
+The [workflow runner](WORKFLOWS.md) and recovery checks below use `530922a` as their baseline. Earlier December 19 work covers the execution and review changes in `daaf0fb9`, provider cache handling in `168a071f` and Windows startup in `05c66e27`. The original comparison point is `0481a87`. See [Flash profiles and caching](FLASH-CACHE.md) for commands, credential lookup and billing limits. The fork’s release line remains 2.1.312. Local tests establish neither upstream parity nor live provider performance.
 
 ## Operating the harness
 
@@ -8,6 +8,10 @@ Build with `bun run build:dev:full` for the launcher. It runs `cli-dev`. The sta
 
 | Setting | Behavior |
 | --- | --- |
+| `FEXOR_TASK_LABELS` | `local` by default for Flash, `off` to skip, `model` for generated labels. |
+| `FEXOR_RECOVERY_MODE=compatibility` | Opt into one potentially billable speculative replacement on eligible Flash failures. See [failure handling](FLASH-CACHE.md#choose-recovery-behavior). |
+| `FEXOR_EARLIER_RESULTS=1` | Include `earlier_results` in non-verbose headless JSON. Earlier successful answers remain in order, separate from the final result. Verbose and streaming formats stay unchanged. |
+| `FEXOR_WORKFLOW_CONCURRENCY` | 1–16 active workflow workers per run, default 4. `FEXOR_WORKFLOW_STAGGER_MS` delays additional starts within a stage, default 0. |
 | `CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY` | Positive safe integer. Default 10 per scheduler. Two active schedulers can each use their configured budget. |
 | `CLAUDE_CODE_DISABLE_STREAMING_TOOL_EXECUTION=1` | Wait for the model turn before scheduling tools. The default is streaming dispatch. This setting controls execution timing independently of SSE transport. |
 | `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` | Top-level limit, default 20. Nested agents retain their existing bypass to avoid waiting on a parent slot. |
@@ -37,7 +41,21 @@ Use **/diff** to inspect the working tree or a turn. The classic dialog supports
 
 `trials/cache.ts` supplies synthetic usage. Each profile finished with 800 cached input tokens and zero uncached tokens. A local replay added no duplicate estimated charge. Seven simulated errors per profile produced no second SDK call.
 
-Both binaries built on macOS, Ubuntu and Windows 11. A separate two-turn loopback check drove `cli-dev` with tools disabled on each platform for both profiles. Each run made two requests. The earlier messages, model and system prefix stayed stable. The stub supplied 123 uncached and zero cached input tokens on turn one, then 23 uncached and 100 cached on turn two. These injected values test accounting. The check did not contact either provider.
+For the earlier Flash rollout, both binaries built on macOS, Ubuntu and Windows 11. A separate two-turn loopback check drove `cli-dev` with tools disabled on each platform for both profiles. Each run made two requests. The earlier messages, model and system prefix stayed stable. The stub supplied 123 uncached and zero cached input tokens on turn one, then 23 uncached and 100 cached on turn two. These injected values test accounting. The check did not contact either provider.
+
+## Workflow and recovery verification
+
+On macOS with Bun 1.3.11 the isolated `530922a` baseline passed 185 tests in 29 files. The updated suite passed 196 tests in 31 files. Python passed 19 proxy checks. The stable and full development binaries built and booted. TypeScript still exited 2 with 1,468 diagnostics on both copies and no new normalized diagnostic. Dependency-cruiser reported 6,608 violations on each with no new directed violation after temporary build shims were removed.
+
+| Check | Observed result |
+| --- | --- |
+| `bun test src/services/workflows/engine.test.ts` | 45 results reused and 19 workers started on resume. Synthetic peaks matched 1, 2, 4, 8 and 16. Forced process death released ownership and left an unconfirmed attempt blocked. |
+| `python3 -B trials/workflow_loopback.py` | Both Unix profiles ran two tool-free workers, then reused both with no new calls. Confirmed stable two-turn prefixes, one eligible replacement, no speculative resend for partial text or a no-retry header, and final usage of 0 fresh / 100 cached or 123 fresh / 50 cached for the respective fixtures. |
+| Headless results | Unit test covers ordering and errors. Compiled fixture covers single-answer opt-in and unchanged stream JSON. The CLI requires stream JSON output for stream JSON input. A mounted background-completion race remains untested. |
+| Existing fixtures | Executor and all nine lifecycle modes, memory, wire, cache, skills, SDK, instruction discovery, directory aliases, Send Now, rendered diffs at 48/88/144 columns, panel and refresh fixtures passed individually. |
+| PowerShell 7 on macOS | Both profile launch paths ran the deterministic local workflow with networking blocked. Native Windows process behavior remains unverified for this revision. |
+
+The earlier Ubuntu results below remain separate. No paid inference was used. The idle compaction test checks material size change after scheduling. It cannot validate summary quality or provider retention.
 
 ## Reproduce on Ubuntu
 
@@ -55,7 +73,7 @@ bun run build
 ./cli --version
 ```
 
-The fixture-only command and rendered checks passed. The full suite exited 1 with 184 passes and one failure across 29 files. The standalone fixtures and Python tests are separate from the Bun count.
+In the earlier Ubuntu run, the fixture-only command and rendered checks passed. The full suite exited 1 with 184 passes and one failure across 29 files. The standalone fixtures and Python tests are separate from the Bun count.
 
 The same protected verification test failed on the base and candidate with `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`. Keep this failure visible. The sandbox behavior was unchanged.
 

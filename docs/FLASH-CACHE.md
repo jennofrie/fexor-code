@@ -38,11 +38,21 @@ Build with `bun run build:dev:full`. Run `./cli-dev --version` or `.\cli-dev.exe
 
 1. **Provider prefix reuse.** [DeepSeek caching](https://api-docs.deepseek.com/guides/kv_cache/) is automatic and best effort. Reuse requires a persisted matching prefix. Cache creation can take seconds. New content, changed tools, a different system prefix, compaction or eviction can reduce hits. [Refuseless pricing](https://refuseless.com/pricing) also discounts matching prefixes. Both [DeepSeek Messages](https://api-docs.deepseek.com/guides/anthropic_api/) and [Refuseless Messages](https://docs.refuseless.com/api/messages) ignore Anthropic cache markers. Fexor keeps the text representation stable as turns are appended and orders MCP entries deterministically within their existing slots. It preserves message content, thinking blocks and tool calls. It does not omit history or silently substitute summaries.
 2. **Local duplicate suppression.** The repair proxy coalesces identical concurrent requests and temporarily reuses successful completed replies. The default cache holds up to 32 completed responses in process memory for up to 600 seconds, pruned at request time. It checks the request path, body and selected headers including authentication. This window is independent of provider cache duration. A restarted proxy, a changed request or an evicted entry can result in a fresh generation. Disable the proxy with `DEEPSEEK_USE_PROXY=0` or `REFUSELESS_USE_PROXY=0` to use the direct endpoint without local replay. The launcher checks the expected upstream and proxy protocol before use.
-3. **Failure handling.** Invalid JSON, malformed content, incomplete streams and disconnected owners cannot publish a completed reply. Waiting callers wake on failure. These profiles suppress streaming fallback and ambiguous automatic retries, including timeouts and unconfirmed server errors. Confirmed pre-connect failures, capacity rejections and explicit server retry signals can still follow retry policy. A manual retry can incur a new charge if the original generation ran. Check the provider's usage first when an expensive request is interrupted.
+3. **Failure handling.** Invalid JSON, malformed content, incomplete streams and disconnected owners cannot publish a completed reply. Waiting callers wake on failure. By default these profiles suppress streaming fallback and ambiguous automatic retries, including timeouts and unconfirmed server errors. Confirmed pre-connect failures, capacity rejections and explicit server retry signals can still follow retry policy. A manual retry can incur a new charge if the original generation ran. Check the provider's usage first when an expensive request is interrupted.
+
+## Choose recovery behavior
+
+Leave `FEXOR_RECOVERY_MODE` unset for conservative handling on both profiles. For an explicit trial, set `FEXOR_RECOVERY_MODE=compatibility` before launching. One unhinted initial HTTP 500 can trigger a delayed streaming retry. A clean EOF after a message start and before content can trigger one non-stream request. `CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1` disables that replacement. The replacement can incur a new charge. Changing the stream flag changes the request identity.
+
+A partial answer, dispatched tool, cancellation, explicit no-retry signal or local replay blocks the speculative replacement. A buffered stream needs the repair proxy's early-EOF marker. An older resident proxy can continue serving current sessions. The launcher warns when the reference and marker features are unavailable. Finish active work before replacing an old proxy, or choose an unused profile port for a new one. A new proxy starts with an empty replay cache.
 
 ## Reading costs
 
 Open `/cost` after a normal turn. The display separates uncached input and cached input. The reuse percentage is cached input divided by their sum. For either Messages API, final usage counters replace provisional counters including explicit zeroes. The SDK can receive initial zeroes before the provider sends its final totals. The local proxy labels replayed responses so the streaming path can avoid counting the same generation twice.
+
+The Flash activity section groups work by purpose in this process. It retains the last eight settled usage rows in memory and shows an eight-character suffix if the provider supplies a recognized request header. A local replay contributes no second estimated cost. Unsettled attempts include errors and interrupted responses. They are neither proof of billing nor proof of a free turn. Other terminals and worker processes have their own totals.
+
+Use `FEXOR_TASK_LABELS=local` for local assistant-message counts (the Flash default), `off` to disable work labels, or `model` to restore generated labels. In a one-tool synthetic turn, local labels took two requests versus three with generated labels on each profile. That difference measures request count for the fixture only.
 
 | Published USD per million tokens | Uncached input | Cached input | Output |
 | --- | ---: | ---: | ---: |
@@ -56,13 +66,15 @@ For example, 100,000 fully cached input tokens still cost about $0.0025 on Refus
 
 ## If a turn costs more than expected
 
-1. Check the launch banner for the selected profile and port. Compare `/cost` against provider usage for the same time window. A single user turn may involve several generations, including tools, subagents and memory extraction.
-2. Separate new input, cached input and output. A second generation with a matching prefix can still carry input and output charges. A local replay requires an identical request and a matching entry in the same running proxy.
-3. If cached input drops, check whether the model, effort, MCP tools, system context or compacted history changed. A provider can also evict a prefix. The local ten-minute replay window says nothing about provider retention.
-4. For an interrupted response, check whether the provider recorded usage before retrying. A missing terminal usage event can leave the local estimate below the actual charge.
+1. Wait for the dashboard row to settle. A running input count alone tells you nothing about the final hit rate. Match the request suffix if supplied and separate each provider and terminal.
+2. Check the launch banner for the selected profile and port. Compare `/cost` against provider usage for the same time window. A single user turn may involve several generations, including tools, subagents and memory extraction.
+3. Separate new input, cached input and output. A second generation with a matching prefix can still carry input and output charges. A local replay requires an identical request and a matching entry in the same running proxy.
+4. If cached input drops, check whether the model, effort, MCP tools, system context or compacted history changed. A provider can also evict a prefix. The local ten-minute replay window says nothing about provider retention.
+5. For an interrupted response, check whether the provider recorded usage before retrying. A missing terminal usage event can leave the local estimate below the actual charge.
 
 ## Offline verification
 
+- `python3 -B trials/workflow_loopback.py` drives both compiled Unix launcher profiles through a temporary proxy after a full build. It checks steady prefixes, retry limits, final counters and workflow reuse.
 - `python3 trials/proxy_stream_test.py` covers SSE delivery, delayed followers, invalid replies, disconnected owners and retry after eviction. On Windows use `python`.
 - `bun run trials/wire.ts` captures synthetic SDK parameters for both providers, including restored history and reordered MCP registrations. The stream-reset case drives the real streaming executor with a simulated write and checks for one result and no fallback.
 - `bun run trials/cache.ts` checks final totals, zero overrides, local replay, estimates and seven failure statuses per profile. These standalone tests mock inference.

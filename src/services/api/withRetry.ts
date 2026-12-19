@@ -126,6 +126,9 @@ export interface RetryContext {
 }
 
 interface RetryOptions {
+  // Only the Flash stream owner may spend one speculative replacement.
+  allowInitial500?: () => boolean
+  lastAttemptOnly?: boolean
   maxRetries?: number
   model: string
   fallbackModel?: string
@@ -188,6 +191,7 @@ export async function* withRetry<T>(
   let lastError: unknown
   let authRefreshHandledForLastError = false
   let persistentAttempt = 0
+  let replacing = false
   for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
     if (options.signal?.aborted) {
       throw new APIUserAbortError()
@@ -258,6 +262,14 @@ export async function* withRetry<T>(
       return await operation(client, attempt, retryContext)
     } catch (error) {
       lastError = error
+      if (replacing || options.lastAttemptOnly) throw new CannotRetryError(error, retryContext)
+      if (attempt === 1 && maxRetries > 0 && error instanceof APIError &&
+          error.status === 500 && !error.headers?.has('x-should-retry') &&
+          !error.headers?.has('retry-after') && options.allowInitial500?.()) {
+        replacing = true
+        await sleep(300 + Math.floor(Math.random() * 250), options.signal, { abortError })
+        continue
+      }
       if (error instanceof APIError && uncertainGeneration(
         error.status, error.headers?.get('x-should-retry'),
         (error.cause as { code?: string } | undefined)?.code,

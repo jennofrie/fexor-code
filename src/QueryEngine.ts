@@ -14,6 +14,8 @@ import type {
   SDKStatus,
   SDKUserMessageReplay,
 } from 'src/entrypoints/agentSdkTypes.js'
+import { prefixCacheProvider } from 'src/utils/providerCapabilities.js'
+import { flashFallbacks } from 'src/utils/flashActivity.js'
 import { accumulateUsage, updateUsage } from 'src/services/api/claude.js'
 import type { NonNullableUsage } from 'src/services/api/logging.js'
 import { EMPTY_USAGE } from 'src/services/api/logging.js'
@@ -759,6 +761,10 @@ export class QueryEngine {
           // Tombstone messages are control signals for removing messages, skip them
           break
         case 'assistant':
+          // Non-stream replacements have no message_stop event.
+          if (flashFallbacks.delete(message.message)) {
+            this.totalUsage = accumulateUsage(this.totalUsage, updateUsage(EMPTY_USAGE, message.message.usage, true))
+          }
           // Capture stop_reason if already set (synthetic messages). For
           // streamed responses, this is null at content_block_stop time;
           // the real value arrives via message_delta (handled below).
@@ -798,6 +804,7 @@ export class QueryEngine {
             currentMessageUsage = updateUsage(
               currentMessageUsage,
               message.event.usage,
+              prefixCacheProvider() !== undefined,
             )
             // Capture stop_reason from message_delta. The assistant message
             // is yielded at content_block_stop with stop_reason=null; the

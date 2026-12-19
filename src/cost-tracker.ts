@@ -1,5 +1,6 @@
 import type { BetaUsage as Usage } from '@anthropic-ai/sdk/resources/beta/messages/messages.mjs'
 import chalk from 'chalk'
+import { flashActivity } from './utils/flashActivity.js'
 import { prefixCacheProvider } from './utils/providerCapabilities.js'
 import {
   addToTotalCostState,
@@ -245,7 +246,7 @@ export function formatTotalCost(): string {
       `Total duration (API):  ${formatDuration(getTotalAPIDuration())}
 Total duration (wall): ${formatDuration(getTotalDuration())}
 Total code changes:    ${getTotalLinesAdded()} ${getTotalLinesAdded() === 1 ? 'line' : 'lines'} added, ${getTotalLinesRemoved()} ${getTotalLinesRemoved() === 1 ? 'line' : 'lines'} removed
-${modelUsageDisplay}`,
+${modelUsageDisplay}${prefixCacheProvider() ? flashActivity() : ''}`,
   )
 }
 

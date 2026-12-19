@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "id": "local-example",
+  "revision": "example-v1",
+  "maxAttempts": 1,
+  "items": ["src/a.ts", "README.md", "src/b.ts", "src/a.ts"],
+  "steps": [
+    { "op": "filter", "contains": ".ts" },
+    { "op": "unique" },
+    { "op": "join", "separator": ", " }
+  ]
+}

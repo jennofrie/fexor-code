@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { tmpdir } from "node:os";
 const d = await mkdtemp(join(tmpdir(), "dirs-"));
@@ -32,7 +32,11 @@ await put("child/CLAUDE.md", "child rule");
 await put("extra/CLAUDE.md");
 await put("CLAUDE.md", "parent rule\n@child/CLAUDE.md\n");
 clearMemoryFileCaches();
-const included = paths(await getMemoryFiles(true));
+const root = await realpath(d);
+// Compare the full results by identity, without filtering out realpath aliases.
+const included = (await Promise.all((await getMemoryFiles(true)).map(
+  async file => relative(root, await realpath(file.path))
+))).filter(path => !path.startsWith(".."));
 assert.deepEqual(included, [
   "CLAUDE.md",
   "child/CLAUDE.md",

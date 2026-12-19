@@ -1,4 +1,5 @@
 // biome-ignore-all assist/source/organizeImports: ANT-ONLY import markers must not be reordered
+import { EarlierResults } from "./earlierResults.js";
 import { feature } from "bun:bundle";
 import { readFile, stat } from "fs/promises";
 import { dirname } from "path";
@@ -852,6 +853,8 @@ export async function runHeadless(
   const needsFullArray = options.outputFormat === "json" && options.verbose;
   const messages: SDKMessage[] = [];
   let lastMessage: SDKMessage | undefined;
+  const earlier = options.outputFormat === "json" && !options.verbose &&
+    process.env.FEXOR_EARLIER_RESULTS === "1" ? new EarlierResults() : undefined;
   // Streamlined mode transforms messages when CLAUDE_CODE_STREAMLINED_OUTPUT=true and using stream-json
   // Build flag gates this out of external builds; env var is the runtime opt-in for ant builds
   const transformToStreamlined =
@@ -911,6 +914,9 @@ export async function runHeadless(
       if (needsFullArray) {
         messages.push(message);
       }
+      if (earlier && message.type === "result") {
+        earlier.observe(message);
+      }
       lastMessage = message;
     }
   }
@@ -924,7 +930,7 @@ export async function runHeadless(
         writeToStdout(jsonStringify(messages) + "\n");
         break;
       }
-      writeToStdout(jsonStringify(lastMessage) + "\n");
+      writeToStdout(jsonStringify(earlier ? { ...lastMessage, earlier_results: earlier.answers } : lastMessage) + "\n");
       break;
     case "stream-json":
       // already logged above

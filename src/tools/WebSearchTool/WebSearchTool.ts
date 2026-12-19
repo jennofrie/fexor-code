@@ -1,3 +1,4 @@
+import { recordFlashSearch } from "../../utils/flashActivity.js";
 import type {
   BetaContentBlock,
   BetaWebSearchTool20250305,
@@ -378,6 +379,7 @@ export const WebSearchTool = buildTool({
           blockedDomains: input.blocked_domains,
           signal: context.abortController.signal,
         });
+        if (!result.cached) recordFlashSearch();
         onProgress?.({
           toolUseID: `deepseek-search-${Date.now()}`,
           data: {

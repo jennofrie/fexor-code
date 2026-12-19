@@ -207,7 +207,22 @@ export type SleepCompactorOptions = {
   isNearUsageLimit?: () => boolean;
 };
 
+// A background API completion can re-arm the idle timer even when the
+// queued compact did nothing. Require material context change before repeating.
+export class IdleProgress {
+  #lastSize?: number;
+  allow(tokens: number): boolean {
+    if (this.#lastSize !== undefined &&
+        Math.abs(tokens - this.#lastSize) < Math.max(1024, this.#lastSize * 0.05)) {
+      return false;
+    }
+    this.#lastSize = tokens;
+    return true;
+  }
+}
+
 export class SleepCompactor {
+  readonly #progress = new IdleProgress();
   #timer: Timer | null = null;
   #handledRequestAt: number | null = null;
   #armedRequestAt: number | null = null;
@@ -315,7 +330,7 @@ export class SleepCompactor {
         return;
       }
 
-      if (outcome === "started") {
+      if (outcome === "started" && this.#progress.allow(contextTokens)) {
         this.#options.enqueueCompact();
       }
     } catch (error) {

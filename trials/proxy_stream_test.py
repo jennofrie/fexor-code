@@ -75,6 +75,11 @@ class FakeResponse:
 
 
 class StreamingRepairTest(unittest.TestCase):
+    def test_local_request_reference(self):
+        self.assertEqual(proxy._request_trace({"x-request-id":"req_12345678"}), {"x-fexor-request-id":"req_12345678"})
+        for value in ("unrelated", "req_invalid\nheader", ""):
+            self.assertEqual(proxy._request_trace({"request-id":value}), {})
+
     def setUp(self):
         proxy._FLIGHTS.clear()
         proxy.CONFIG.dedup = True

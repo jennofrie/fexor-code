@@ -68,7 +68,7 @@ mock.module("../src/services/api/client.js", () => ({
                 }),
                 request_id: "offline",
                 response: new Response(null, {
-                  headers: replay ? { "x-fexor-replay": "1" } : {},
+                  headers: replay ? { "x-fexor-replay": "1" } : { "x-fexor-request-id":"req_private_12345678" },
                 }),
               };
             },
@@ -152,6 +152,9 @@ for (const profile of ["deepseek", "refuseless"]) {
   assert.equal(state.getTotalCostUSD(), charged);
   assert.equal(state.getTotalCacheReadInputTokens() - start, 800);
   assert.match(formatTotalCost(), /100.0% input cached/);
+  assert.match(formatTotalCost(), /…12345678: 800 cached, 0 fresh, 2 out/);
+  assert.doesNotMatch(formatTotalCost(), /req_private/);
+  assert.match(formatTotalCost(), /2 out \(local replay\)/);
   for (failure of [404, 408, 500, 502, 503, 504, 524]) {
     const before = calls;
     await sample();

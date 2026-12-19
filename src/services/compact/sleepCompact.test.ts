@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  IdleProgress,
   computeSleepCompactFireAt,
   evaluateSleepCompactEligibility,
   getSleepCompactAfterTurnMs,
@@ -27,6 +28,11 @@ afterEach(() => {
 });
 
 describe("sleep compaction timing", () => {
+  test("requires material change after an idle compaction request", () => {
+    const progress = new IdleProgress();
+    expect([200000, 200000, 199500, 209999, 210000, 150000].map(n => progress.allow(n)))
+      .toEqual([true, false, false, false, true, true]);
+  });
   test("fires at 90% of the cache TTL", () => {
     expect(
       computeSleepCompactFireAt({

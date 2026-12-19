@@ -1,3 +1,4 @@
+import { flashFallbacks, flashPurpose, startFlashAttempt } from "../../utils/flashActivity.js";
 import type {
   BetaContentBlock,
   BetaContentBlockParam,
@@ -839,6 +840,8 @@ export async function* executeNonStreamingRequest(
     thinkingConfig: ThinkingConfig;
     fastMode?: boolean;
     signal: AbortSignal;
+    lastAttemptOnly?: boolean;
+    onResponse?: (response: Response) => void;
     initialConsecutive529Errors?: number;
     querySource?: QuerySource;
   },
@@ -873,7 +876,7 @@ export async function* executeNonStreamingRequest(
 
       try {
         // biome-ignore lint/plugin: non-streaming API call
-        return await anthropic.beta.messages.create(
+        const pendingMessage = anthropic.beta.messages.create(
           {
             ...adjustedParams,
             model: normalizeModelStringForAPI(adjustedParams.model),
@@ -883,6 +886,10 @@ export async function* executeNonStreamingRequest(
             timeout: fallbackTimeoutMs,
           }
         );
+        if (!retryOptions.onResponse) return await pendingMessage;
+        const result = await pendingMessage.withResponse();
+        retryOptions.onResponse(result.response);
+        return result.data;
       } catch (err) {
         // User aborts are not errors — re-throw immediately without logging
         if (err instanceof APIUserAbortError) throw err;
@@ -912,6 +919,7 @@ export async function* executeNonStreamingRequest(
       thinkingConfig: retryOptions.thinkingConfig,
       ...(isFastModeEnabled() && { fastMode: retryOptions.fastMode }),
       signal: retryOptions.signal,
+      lastAttemptOnly: retryOptions.lastAttemptOnly,
       initialConsecutive529Errors: retryOptions.initialConsecutive529Errors,
       querySource: retryOptions.querySource,
     }
@@ -1882,6 +1890,18 @@ async function* queryModel(
   let maxOutputTokens = 0;
   let responseHeaders: globalThis.Headers | undefined = undefined;
   let localReplay = false;
+  const compatibility = automaticPrefix && process.env.FEXOR_RECOVERY_MODE === "compatibility";
+  const purpose = flashPurpose(options.querySource ?? "", Boolean(options.agentId));
+  let attempts = 0;
+  let settle: ReturnType<typeof startFlashAttempt> | undefined;
+  let reference: string | null | undefined;
+  let cleanEarlyEnd = false;
+  let sawContent = false;
+  const mayReplace = () => compatibility && attempts === 1 && !signal.aborted &&
+    !localReplay && !options.hasDispatchedTools?.() && !sawContent && !accounted;
+  function beginAttempt() {
+    if (automaticPrefix) settle = startFlashAttempt(purpose, attempts++ > 0);
+  }
   let accounted = false;
   let research: unknown = undefined;
   let isFastModeRequest = isFastMode; // Keep separate state as it may change if falling back
@@ -1938,17 +1958,20 @@ async function* queryModel(
             headers: { [CLIENT_REQUEST_ID_HEADER]: clientRequestId },
           }),
         };
-        const sendRequest = (requestParams: BetaMessageStreamParams) =>
+        const sendRequest = (requestParams: BetaMessageStreamParams) => {
+          beginAttempt();
           // biome-ignore lint/plugin: main conversation loop handles attribution separately
-          anthropic.beta.messages
+          return anthropic.beta.messages
             .create({ ...requestParams, stream: true }, requestOptions)
             .withResponse();
+        };
 
         let result;
         try {
           result = await sendRequest(params);
         } catch (error) {
           if (
+            (!compatibility || attempts === 1) &&
             !isEffortUnsupportedForModel(options.model) &&
             isEffortUnsupportedError(error)
           ) {
@@ -1965,6 +1988,7 @@ async function* queryModel(
           }
         }
         queryCheckpoint("query_response_headers_received");
+        reference = result.response?.headers?.get("x-fexor-request-id") ?? result.response?.headers?.get("x-request-id") ?? result.request_id;
         streamRequestId = result.request_id;
         streamResponse = result.response;
         localReplay = result.response?.headers?.get("x-fexor-replay") === "1";
@@ -1977,6 +2001,7 @@ async function* queryModel(
         ...(isFastModeEnabled() ? { fastMode: isFastMode } : false),
         signal,
         querySource: options.querySource,
+        allowInitial500: mayReplace,
       }
     );
 
@@ -2074,6 +2099,7 @@ async function* queryModel(
       let stallCount = 0;
 
       for await (const part of stream) {
+        if (part.type !== "message_start" || partialMessage || part.message.content?.length || part.message.stop_reason) sawContent = true;
         resetStreamIdleTimer();
         const now = Date.now();
 
@@ -2438,11 +2464,11 @@ async function* queryModel(
             break;
           }
           case "message_stop":
-            if (automaticPrefix && !accounted && !localReplay) {
+            if (automaticPrefix && !accounted) {
               accounted = true;
-              costUSD += addToTotalSessionCost(
-                calculateUSDCost(resolvedModel, usage), usage, options.model
-              );
+              const cost = calculateUSDCost(resolvedModel, usage);
+              settle?.(cost, localReplay, usage, reference);
+              if (!localReplay) costUSD += addToTotalSessionCost(cost, usage, options.model);
             }
             break;
         }
@@ -2511,6 +2537,7 @@ async function* queryModel(
           request_id: (streamRequestId ??
             "unknown") as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS,
         });
+        cleanEarlyEnd = !!partialMessage && !sawContent;
         throw new Error("Stream ended without receiving any events");
       }
 
@@ -2617,9 +2644,15 @@ async function* queryModel(
       // execution when streaming tool execution is active: the partial stream
       // starts a tool, then the non-streaming retry produces the same tool_use
       // and runs it again. See inc-4258.
+      // The repair proxy buffers text. Only its explicit pre-content EOF
+      // marker distinguishes a clean early end from a dropped partial answer.
+      const proxyEarlyEnd = streamingError instanceof APIError &&
+        (streamingError.error as { fexor_early_eof?: unknown } | undefined)?.fexor_early_eof === true;
+      const eligibleEnd = !!partialMessage && (cleanEarlyEnd || proxyEarlyEnd) &&
+        !streamIdleAborted && streamResponse?.headers?.get("x-should-retry") !== "false";
       const disableFallback =
         options.hasDispatchedTools?.() ||
-        automaticPrefix ||
+        (automaticPrefix && !(mayReplace() && eligibleEnd)) ||
         isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK) ||
         getFeatureValue_CACHED_MAY_BE_STALE(
           "tengu_disable_streaming_to_non_streaming_fallback",
@@ -2702,9 +2735,14 @@ async function* queryModel(
           : "other") as AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS,
       });
       const result = yield* executeNonStreamingRequest(
-        { model: options.model, source: options.querySource },
+        { model: options.model, source: options.querySource, fetchOverride: options.fetchOverride },
         {
           model: options.model,
+          lastAttemptOnly: automaticPrefix,
+          onResponse: automaticPrefix ? (response) => {
+            reference = response.headers.get("x-fexor-request-id") ?? response.headers.get("x-request-id") ?? response.headers.get("request-id");
+            localReplay = response.headers.get("x-fexor-replay") === "1";
+          } : undefined,
           fallbackModel: options.fallbackModel,
           thinkingConfig,
           ...(isFastModeEnabled() && { fastMode: isFastMode }),
@@ -2714,6 +2752,7 @@ async function* queryModel(
         },
         paramsFromContext,
         (attempt, _startTime, tokens) => {
+          beginAttempt();
           attemptNumber = attempt;
           maxOutputTokens = tokens;
         },
@@ -2744,6 +2783,7 @@ async function* queryModel(
       };
       newMessages.push(m);
       fallbackMessage = m;
+      if (automaticPrefix) flashFallbacks.add(m.message);
       yield m;
     } finally {
       clearStreamIdleTimers();
@@ -2977,7 +3017,8 @@ async function* queryModel(
       usage = updateUsage(EMPTY_USAGE, fallbackUsage);
       stopReason = fallbackMessage.message.stop_reason;
       const fallbackCost = calculateUSDCost(resolvedModel, fallbackUsage);
-      costUSD += addToTotalSessionCost(
+      settle?.(fallbackCost, localReplay, fallbackUsage, reference);
+      if (!localReplay) costUSD += addToTotalSessionCost(
         fallbackCost,
         fallbackUsage,
         options.model

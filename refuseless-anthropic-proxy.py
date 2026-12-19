@@ -563,6 +563,10 @@ def _parse_sse_lines(lines: Any) -> Any:
         yield parsed
 
 
+class EarlyStreamEnd(ValueError):
+    """Valid message_start followed by EOF, without any content or delta."""
+
+
 def transform_anthropic_stream(lines: Any, tool_names: set[str], *, require_complete: bool = False) -> Any:
     """Forward native blocks incrementally and repair buffered DSML text blocks."""
     next_index = 0
@@ -571,6 +575,7 @@ def transform_anthropic_stream(lines: Any, tool_names: set[str], *, require_comp
     dsml_signatures: set[tuple[str, str]] = set()
     emitted_tool = False
     started = False
+    changed = False
     terminal_delta = False
     seen_indices: set[int] = set()
 
@@ -583,10 +588,14 @@ def transform_anthropic_stream(lines: Any, tool_names: set[str], *, require_comp
             event = data.get("type", event)
         if event == "error" or "error" in data:
             raise ValueError("upstream stream error")
+        if event not in ("ping", "message_start"):
+            changed = True
         if event == "message_start":
             if started or not isinstance(data.get("message"), dict):
                 raise ValueError("invalid message start")
             started = True
+            if data["message"].get("content") or data["message"].get("stop_reason"):
+                changed = True
         elif require_complete and not started and event != "ping":
             raise ValueError("missing message start")
         if event == "message_delta" and (data.get("delta") or {}).get("stop_reason"):
@@ -701,6 +710,8 @@ def transform_anthropic_stream(lines: Any, tool_names: set[str], *, require_comp
             }
         yield _sse(event, data)
     if require_complete:
+        if started and not changed:
+            raise EarlyStreamEnd("upstream closed after message_start")
         raise ValueError("upstream closed without message_stop")
 
 
@@ -774,10 +785,18 @@ def _open_upstream(path: str, body: bytes, headers: dict[str, str]) -> Any:
     return urlopen(req, timeout=CONFIG.upstream_timeout)
 
 
+def _request_trace(headers: Any) -> dict[str, str]:
+    # Allow only public request references. Never echo arbitrary headers.
+    rid = headers.get("x-request-id") or headers.get("request-id") or ""
+    if re.fullmatch(r"req_[a-zA-Z0-9_-]{8,96}", rid):
+        return {"x-fexor-request-id": rid}
+    return {}
+
+
 def _forward(path: str, body: bytes, headers: dict[str, str]) -> Result:
     try:
         with _open_upstream(path, body, headers) as resp:
-            return resp.status, resp.read(), resp.headers.get("content-type", "application/json"), {}
+            return resp.status, resp.read(), resp.headers.get("content-type", "application/json"), _request_trace(resp.headers)
     except HTTPError as exc:
         hdrs = exc.headers
         extra = {k: hdrs[k] for k in ("retry-after", "x-should-retry") if hdrs and hdrs.get(k)}
@@ -952,6 +971,7 @@ def _stream_forward_once(
         resp = _open_upstream(path, body, headers)
         status = resp.status
         ctype = resp.headers.get("content-type", "application/json")
+        trace = _request_trace(resp.headers)
         if status == 200 and "text/event-stream" in ctype.lower():
             # Prime the owner before sending headers. Even a disconnect before
             # the first byte can now close it and wake all waiting requests.
@@ -964,22 +984,25 @@ def _stream_forward_once(
                         if CONFIG.dedup:
                             output.extend(chunk)
                         yield chunk
-                    result = (200, bytes(output), "text/event-stream", {})
-                except Exception:
+                    result = (200, bytes(output), "text/event-stream", trace)
+                except Exception as exc:
                     finish(failure)
-                    yield _sse("error", json.loads(failure[1]))
+                    detail = json.loads(failure[1])
+                    if isinstance(exc, EarlyStreamEnd) and resp.headers.get("x-should-retry") != "false":
+                        detail["fexor_early_eof"] = True
+                    yield _sse("error", detail)
                 finally:
                     finish(result)
 
             stream = chunks()
             next(stream)
-            return 200, "text/event-stream", {}, stream
+            return 200, "text/event-stream", trace, stream
 
         raw = resp.read()
         if status == 200:
             raw = message_to_sse(_validated_message(raw, tool_names))
             ctype = "text/event-stream"
-        result = (status, raw, ctype, {})
+        result = (status, raw, ctype, trace)
     except Exception as exc:
         result = failure
         if isinstance(exc, (URLError, OSError, http.client.HTTPException)):
@@ -1044,6 +1067,8 @@ class Handler(BaseHTTPRequestHandler):
                         "upstream": CONFIG.upstream,
                         "fexor_protocol": 2,
                         "dsml_repair": True,
+                        "early_eof_marker": True,
+                        "request_reference": True,
                         "dedup": CONFIG.dedup,
                         "upstream_timeout_s": CONFIG.upstream_timeout,
                     }

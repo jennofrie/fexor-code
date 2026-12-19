@@ -4,6 +4,14 @@ The Fexor package version is `2.1.312`. Development builds also include a date a
 
 ## 2026-12-19
 
+### Resumable workflows and Flash recovery
+
+- Add [local plans](docs/WORKFLOWS.md), bounded per-stage fan-out, optional staggered starts, durable result validation and explicit recovery for unconfirmed attempts.
+- Use local Flash work labels by default. Show attempt categories, replay status, recent settled counters and available request suffixes in `/cost`.
+- Keep conservative Flash recovery by default and offer one optional replacement on narrowly defined failures. Preserve final zeroes and non-stream fallback usage in headless results.
+- Offer earlier answers in opt-in headless JSON. Suppress repeat idle compaction when the context size barely changes. Resolve duplicate instruction includes through symlinked parent directories.
+- Credit Profexor and document the [license for original contributions](LICENSE).
+
 ### Flash profiles and cache accounting
 
 - Add the portable `fexor-c0de` command with Refuseless Fast by default and an explicit `deepseek` profile. Preserve the legacy launcher default.

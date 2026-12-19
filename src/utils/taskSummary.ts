@@ -12,6 +12,7 @@
  * builds that don't ship background sessions.
  */
 
+import { prefixCacheProvider } from './providerCapabilities.js'
 import type { ToolUseContext } from '../Tool.js'
 import type { Message } from '../types/message.js'
 import { queryHaiku } from '../services/api/claude.js'
@@ -86,6 +87,13 @@ async function runTaskSummary(
 ): Promise<void> {
   const { toolUseContext, forkContextMessages } = params
   try {
+    const mode = process.env.FEXOR_TASK_LABELS
+    if (mode === 'off') return
+    if (mode === 'local' || (mode !== 'model' && prefixCacheProvider())) {
+      const count = forkContextMessages.filter(m => m.type === 'assistant').length
+      notifySessionMetadataChanged({ task_summary: `Working · \${count} assistant messages` })
+      return
+    }
     const transcript = buildTranscript(forkContextMessages)
     if (!transcript) return
 
