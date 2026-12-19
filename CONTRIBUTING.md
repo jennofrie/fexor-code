@@ -5,19 +5,21 @@ Thanks for your interest. The highest-value contributions right now are
 
 ## Testing harness changes
 
-Run `./trials/check.sh`, `./trials/check-diff.sh` and `./trials/check.sh --suite` from the project root with Bun on PATH. See the [fixture matrix](docs/HARNESS.md) for coverage, the known host-dependent failure and build checks. Keep fixtures synthetic. Add assertions for observed regressions and report the full suite exit status separately.
+On Ubuntu, run `./trials/check.sh`, `./trials/check-diff.sh` and `./trials/check.sh --suite` from the project root with Bun on PATH. See the [fixture matrix](docs/HARNESS.md) for coverage, the known host-dependent failure and build checks. Keep fixtures synthetic. Add assertions for observed regressions and report the full suite exit status separately.
 
 ## Getting set up
 
 ```bash
-git clone https://github.com/jennofrie/fexor-code.git
-cd fexor-code
-bun install
-bun run build:dev:full   # → ./cli-dev (all experimental flags)
+git clone https://github.com/jennofrie/fexor-code.git fexor-c0de
+cd fexor-c0de
+bun install --frozen-lockfile
+bun run build:dev:full
 ./cli-dev --version
 ```
 
-A full build is ~4 seconds, so iterate freely.
+On Windows, check `.\cli-dev.exe --version`. The Flash wrappers use the full development build. `bun run build` updates the stable binary separately. Cross-compiling with `FEXOR_BUILD_TARGET=bun-linux-arm64 bun run build:dev:full` produces `cli-dev-bun-linux-arm64` without replacing the host binary.
+
+For provider or proxy changes, rerun the [offline checks](docs/FLASH-CACHE.md#offline-verification). Check a successful stream, an interrupted stream, malformed JSON, replay accounting and both profile routes. Use synthetic input and loopback servers. Keep actual credentials and private session data out of fixtures.
 
 ## The reconstruction workflow
 

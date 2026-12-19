@@ -1,20 +1,19 @@
 # Changelog
 
-All notable changes to **Fexor Code** are documented here.
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
-this project does not yet follow semantic versioning (it tracks the upstream
-Claude Code snapshot version, currently `2.1.312`).
+The Fexor package version is `2.1.312`. Development builds also include a date and Git revision. See the [README](README.md) for current commands and the [profile guide](docs/FLASH-CACHE.md) for current defaults.
 
-## [Unreleased]
+## 2026-12-19
 
-### Flash profiles and cache accounting · 2026-12-19
+### Flash profiles and cache accounting
 
 - Add the portable `fexor-c0de` command with Refuseless Fast by default and an explicit `deepseek` profile. Preserve the legacy launcher default.
 - Keep the request prefix stable across appended turns and changing MCP registration order. Respect provider usage totals, including final zeroes. Estimate cached and uncached rates separately.
-- Coalesce duplicate requests and validate JSON before replay. Stop automatic retries when generation may already have started.
-- Check the proxy version and upstream on separate profile ports. Build native Windows executables with the correct suffix. See [Flash cache behavior](docs/FLASH-CACHE.md).
+- Coalesce duplicate requests and validate JSON before replay. Suppress streaming fallback and ambiguous retries on both Flash profiles. Explicit retry signals, capacity rejections and confirmed pre-connect failures can still be retried.
+- Check proxy protocol 2 and the upstream on ports `18788` (Refuseless) and `18789` (DeepSeek). Allow four seconds for a cold Windows port check. Build native Windows executables with the correct suffix. See [Flash cache behavior](docs/FLASH-CACHE.md).
+- Scope deferred Tool Search to the official Flash profile on Unix and Windows. Keep ordinary declarations on Refuseless.
+- Verify both profiles on all three operating systems using local startup checks and synthetic loopback responses. No provider billing was measured.
 
-### Harness execution and review · 2026-12-19
+### Harness execution and review
 
 - Stream tools by default with the same per-executor limit as batch mode. Keep write barriers, reject repeated dispatch IDs and stop automatic fallback after dispatch.
 - Relay native SSE blocks, repair buffered DSML text, close abandoned responses and replay complete successful streams only.
@@ -25,6 +24,10 @@ Claude Code snapshot version, currently `2.1.312`).
 - Resolve project instructions per directory, including nested and additional roots. Keep selected diff paths stable across refresh and expose all files through panel paging.
 
 See [the harness guide](docs/HARNESS.md) for configuration, regressions and limits.
+
+## Earlier changes
+
+These entries describe behavior at the time of each change. The December 19 launchers supersede the older ports, model tiers and retry assumptions below.
 
 ### Changed — Refuseless uses the fast tier (2026-12-16)
 
@@ -38,7 +41,7 @@ See [the harness guide](docs/HARNESS.md) for configuration, regressions and limi
 
 ### Changed — one launcher, DeepSeek V4.1 Flash (vision) only (2026-12-16)
 
-- **`fexor-launch.sh` is now the only launcher.** The `fexor-code` / `free-code` commands still link to it. It has two profiles, each with its own config dir, key, proxy port and limits:
+- **`fexor-launch.sh` consolidated the Unix launchers.** The `fexor-code` / `free-code` commands still link to it. It has two profiles, each with its own config dir, key, proxy port and limits:
   - `deepseek` (default): `deepseek-flash[1m]`, which DeepSeek has served with **DeepSeek-V4.1-Flash 1214** since 2026-12-14. The wire ID is unchanged (1017 → 1214 happened server-side at the same price), so only labels changed. Effort max, 64K output (384K opt-in), `~/.fexor-code`, proxy `:8789`.
   - `refuseless`: `deepseek-v4.1-flash-abliterated` (standard tier, not `-fast`). Effort high or max (thinking 16000 / 31999), 131,072 output, `~/.fexor-code-refuseless`, proxy `:8788`.
 - Every slot (main, opus, sonnet, haiku, fable, subagents) is pinned to the profile's vision model. `--model` is refused. DeepSeek serves any `claude-opus*` name with `deepseek-v4-pro`, which has no vision.
@@ -56,14 +59,14 @@ See [the harness guide](docs/HARNESS.md) for configuration, regressions and limi
   - the GLM-only eval suite `scripts/eval/`
   - `scripts/launchEffort.test.ts`, `scripts/launchGlmHarness.test.ts`
   - Provider adapters in `src/` are unchanged.
-- `windows/launch-deepseek.ps1`: V4 Pro removed. Opus was pinned to Pro, so opus requests could not read images; it is now pinned to `deepseek-flash`. It also sets `CLAUDE_CODE_ATTRIBUTION_HEADER=0`, which it never did, so Windows sessions were re-billed. Not run (no PowerShell on the build host).
+- `windows/launch-deepseek.ps1`: V4 Pro removed. Opus was pinned to Pro, so opus requests could not read images; it is now pinned to `deepseek-flash`. It also sets `CLAUDE_CODE_ATTRIBUTION_HEADER=0`, to keep the prefix stable. This change was untested on Windows at the time.
 - `install.sh` links `fexor-code` to `fexor-launch.sh` and explains how to store keys.
 - New `scripts/fexorLaunch.test.ts` (12 tests, stub CLI): slots, efforts, thinking bands, settings hygiene, `--model` refusal, pass-through, autonomy opt-out, harness.
 
-### Fixed — proxy can no longer bill one request twice (2026-12-12)
+### Fixed — proxy coalescing for identical requests (2026-12-12)
 
-- `refuseless-anthropic-proxy.py` (Refuseless and DeepSeek launchers) sends each distinct request upstream once. A resend of a request still in flight waits for that call; a resend within 10 minutes of a successful answer gets that answer. Harness retries after a client timeout or a dropped connection no longer reach the provider (end-to-end: 1 provider call instead of 11).
-- Provider timeout 1800 s → 7200 s, above the harness's 50-minute `API_TIMEOUT_MS`, so the proxy never abandons a call the provider is still running.
+- The initial coalescing fixture reduced 11 provider calls to one. In-flight followers waited for the owner and identical requests could reuse a completed answer for ten minutes. This did not guarantee exactly-once billing.
+- The upstream timeout increased from 1,800 to 7,200 seconds, above the launcher’s 50-minute timeout.
 - Timeouts, resets after the request was sent, and upstream 504/524 return `x-should-retry: false`, which the harness obeys. Failures before the request reached the provider stay retryable.
 - Options: `--upstream-timeout` / `REFUSELESS_UPSTREAM_TIMEOUT`, `--no-dedup` / `REFUSELESS_PROXY_DEDUP=0`, `--dedup-ttl` / `REFUSELESS_PROXY_DEDUP_TTL`. `/health` reports `dedup` and `upstream_timeout_s`.
 - A running proxy keeps its old code until it restarts; restart it only while no session is mid-turn.

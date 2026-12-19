@@ -6,15 +6,16 @@ verification experiment when the harness is off.
 
 ## Enabling the harness
 
-The launcher recognizes only the exact master value:
+On macOS and Ubuntu, the Unix launcher recognizes the exact master value `1`. The Windows profile wrapper does not implement this Unix setup step.
 
 ```sh
-FEXOR_CODING_HARNESS=1 ./fexor-launch.sh            # or: FEXOR_CODING_HARNESS=1 fexor-code refuseless
+FEXOR_CODING_HARNESS=1 ./fexor-c0de deepseek
+FEXOR_CODING_HARNESS=1 ./fexor-c0de refuseless
 ```
 
 With the switch absent or set to another value, the launcher's argv and
 environment are unchanged (no `--setting-sources`, same autonomy addendum, same
-tool surface), so prompt caching is unaffected. A remotely enabled legacy verification experiment
+tool surface). See [Flash caching](FLASH-CACHE.md) for provider-specific limits. A remotely enabled legacy verification experiment
 can still expose its old background agent, but it cannot activate the Fexor
 stop gate or isolation policy.
 

@@ -83,14 +83,29 @@ flowchart TD
     P -->|"else (incl. 3P base URL)"| FP["'firstParty' path<br/><sub>native Anthropic body</sub>"]
     FP --> EP{base URL}
     EP -->|api.anthropic.com| ANT["Anthropic"]
-    EP -->|api.deepseek.com / dashscope| THREEP["DeepSeek / Qwen<br/><sub>core Messages only</sub>"]
+    EP -->|direct provider| THREEP["DeepSeek / Refuseless / Qwen"]
+    EP -->|launcher loopback| PROXY["Local repair and replay proxy"]
+    PROXY -->|18788| RF["Refuseless Fast"]
+    PROXY -->|18789| DS["Official DeepSeek Flash"]
 ```
 
 ### Web search
 
 - Anthropic, Vertex, and Foundry use the server-side `web_search_20250305` tool.
-- Any endpoint on `api.deepseek.com` uses `POST /v1/tools/search` with the same bearer key. Results are ranked by `rerank_score`, authority, and date; URLs are canonicalized and deduped; domain filters apply as query operators and local host checks; a 10-minute LRU cache avoids repeat calls; 408/429/5xx responses retry three times with bounded backoff.
-- Output is bounded to 8 results, 1,200 characters per detail, and 12,000 characters per search by default. The session budget is 200 searches with 100/hour refills; `CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION` and `CLAUDE_CODE_WEB_SEARCH_REFILLS_PER_HOUR` override it.
+- For official Flash the launchers set `DEEPSEEK_SEARCH_BASE_URL` separately from the Messages proxy. Search uses `POST /v1/tools/search` with the selected provider credential. The Refuseless profile does not configure the official search endpoint.
+- Results are ranked by rerank score, authority and date. The adapter canonicalizes URLs, removes duplicates and applies domain filters. Retryable search failures use up to three attempts with bounded backoff. The search cache and budget are independent of message replay and provider prefix reuse.
+
+| Env var                                    |                           Default | Purpose                                  |
+| ------------------------------------------ | --------------------------------: | ---------------------------------------- |
+| `FEXOR_SEARCH_RESULT_COUNT`                |                               `8` | Results per search (1–20)                |
+| `FEXOR_SEARCH_HIT_DETAIL_CHARS`            |                            `1200` | Per-result summary/snippet cap           |
+| `FEXOR_SEARCH_MAX_OUTPUT_CHARS`            |                           `12000` | Total formatted search result cap        |
+| `FEXOR_SEARCH_CACHE_TTL_MS`                |                          `600000` | Cache TTL; `0` disables                  |
+| `FEXOR_SEARCH_CACHE_MAX`                   |                             `100` | Maximum cached queries                   |
+| `FEXOR_SEARCH_TIMEOUT_MS`                  |                           `20000` | Per-request timeout                      |
+| `DEEPSEEK_SEARCH_BASE_URL`                 | `https://api.deepseek.com` | Unix launcher search origin         |
+| `CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION` |                             `200` | Session search budget                    |
+| `CLAUDE_CODE_WEB_SEARCH_REFILLS_PER_HOUR`  |                             `100` | Budget refill rate; `0` disables refills |
 
 ### Context window
 
@@ -122,23 +137,18 @@ V4-Flash, and MiniMax M3 are capped at 16,384. The two DeepSeek profiles send
 `reasoning_effort=max`; MiniMax M3 sends
 `chat_template_kwargs.thinking_mode=adaptive`, its strongest automatic mode.
 
-The [portable launcher](FLASH-CACHE.md) defaults to Refuseless Fast and shares its profile options with Windows. The legacy launcher (`fexor-launch.sh`) has two profiles, both DeepSeek V4.1 Flash
-with vision. `deepseek` (default) uses `deepseek-flash[1m]`, served by
-V4.1-Flash 1214 since 2026-12-14, with haiku/subagents on `deepseek-flash`,
-effort `max` and 64K output (384K through `DEEPSEEK_MAX_OUTPUT_TOKENS=384000`).
-`refuseless` uses `deepseek-v4.1-flash-abliterated-fast` (fast tier) on every slot, effort
-`high`, and 131,072 output. Both pin opus/sonnet/fable as well: DeepSeek serves
-`claude-opus*` names with `deepseek-v4-pro`, which has no vision. Both compact at 786432. Client-side budgeting uses `CLAUDE_CODE_MAX_CONTEXT_TOKENS=1048576`
-because this snapshot's native-1M table does not know DeepSeek.
+### Flash request lifecycle
+
+1. The [portable command](FLASH-CACHE.md) starts `fexor-launch.sh` on Unix and `windows/launch-deepseek.ps1` on Windows. The wrappers default to Refuseless Fast. The underlying launchers default to official DeepSeek when invoked directly.
+2. `scripts/ensure-proxy.py` verifies protocol, upstream and duplicate suppression. The two loopback ports keep profile responses separate. Direct mode skips this process.
+3. `utils/providerCapabilities.ts` recognizes the official hostnames and profile-marked loopback connections. `services/api/claude.ts` preserves the representation of earlier turns, sorts MCP tools within existing MCP slots and omits Anthropic cache markers on both profiles. Only official Flash enables deferred declarations and references by default.
+4. `refuseless-anthropic-proxy.py` forwards native tool blocks incrementally, buffers text for DSML conversion and validates completion before publishing a replay. It coalesces identical requests in memory. A replay carries `x-fexor-replay: 1`. Failed owners release waiting callers.
+5. `services/api/withRetry.ts` distinguishes failures before connection and explicit retry signals from ambiguous generation failures. Both Flash profiles suppress streaming fallback even before tool dispatch. Other providers still have the dispatch guard.
+6. On the Flash streaming path, final counters replace provisional values, including explicit zeroes. Terminal `message_stop` triggers accounting once. Local replays skip duplicate charges in the estimate. `utils/modelCost.ts` and `cost-tracker.ts` feed the `/cost` display.
+
+The provider controls prefix reuse and billing. A completed response in local memory and a persisted provider prefix have separate lifetimes.
 
 ### Third-party fidelity
-
-Because DeepSeek/Qwen are classified `firstParty`, they would otherwise receive
-Anthropic-specific fields. The launcher suppresses experimental betas and
-interleaved thinking. Its DeepSeek Flash path permits `defer_loading` and
-`tool_reference` with the full tool catalog unless explicitly disabled. The
-provider adapter omits `cache_control` on recognized DeepSeek endpoints.
-Provider-side cache hits are outside the scope of the offline tests.
 
 `services/api/effortSupport.ts` covers gateways that keep the beta but reject
 effort: a 400/422 for `output_config.effort` or `effort-2025-11-24` triggers one

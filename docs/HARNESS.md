@@ -1,10 +1,10 @@
-# Fexor Code harness and Kimi handover
+# Fexor Code harness and verification
 
-Snapshot of `daaf0fb9` on 19 December 2026. See [Flash cache behavior](FLASH-CACHE.md) for the subsequent deployment. The comparison point is `0481a87a81bfe1083e87a601a8d0a17daa7f39a9`. The branch includes the original trial implementation and the follow-up fixes. The Fexor release line remains 2.1.312. The tests establish local behavior only. They do not establish Claude Code 2.1.353 parity, provider cache hits, model quality, cost or latency.
+The December 19 update covers the execution and review changes in `daaf0fb9`, provider cache handling in `168a071f` and Windows startup in `05c66e27`. The original comparison point is `0481a87`. See [Flash profiles and caching](FLASH-CACHE.md) for commands, credential lookup and billing limits. The fork’s release line remains 2.1.312. Local tests establish neither upstream parity nor live provider performance.
 
 ## Operating the harness
 
-Build with `bun run build:dev:full` for the launcher. It runs `cli-dev`. The stable `bun run build` produces `cli` with the smaller default flag set. The full build includes `MCP_SKILLS`. Neither build starts a session or a proxy when invoked with `--version`. An existing long-running proxy keeps its loaded code until its next start.
+Build with `bun run build:dev:full` for the launcher. It runs `cli-dev`. The stable `bun run build` produces `cli` with the smaller default flag set. The full build includes `MCP_SKILLS`. Direct binary version checks skip proxy startup. The `fexor-c0de` wrapper resolves the selected profile and can start its proxy before forwarding `--version`. An existing long-running proxy keeps its loaded code until its next start.
 
 | Setting | Behavior |
 | --- | --- |
@@ -12,7 +12,7 @@ Build with `bun run build:dev:full` for the launcher. It runs `cli-dev`. The sta
 | `CLAUDE_CODE_DISABLE_STREAMING_TOOL_EXECUTION=1` | Wait for the model turn before scheduling tools. The default is streaming dispatch. This setting controls execution timing independently of SSE transport. |
 | `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` | Top-level limit, default 20. Nested agents retain their existing bypass to avoid waiting on a parent slot. |
 | `CLAUDE_CODE_DISABLE_SESSION_MEMORY=1` | Disable automatic and manual extraction. When enabled, a forked model turn can incur provider usage during normal operation. |
-| `ENABLE_TOOL_SEARCH=false` | Disable tool search. The default DeepSeek launcher allows deferred fields on supported Flash requests. An explicit `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` before launch disables that exception. |
+| `ENABLE_TOOL_SEARCH=false` | Disable tool search. The official `deepseek` profile allows deferred fields on supported Flash requests. The default `refuseless` profile uses ordinary tools. An explicit `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` before launch disables that exception. |
 
 Use **Ctrl+Enter** for Send Now. Use **Ctrl+X Ctrl+S** when the terminal reports plain Enter. A pending shell submission is queued. A prompt behind an earlier shell command requests interruption. Generation is interrupted through the existing abort controller. Registered foreground shells and agents can move to the background. Input waits when the active tool cannot transfer. Viewed agents retain their input routing.
 
@@ -23,13 +23,21 @@ Use **/diff** to inspect the working tree or a turn. The classic dialog supports
 | Area | Implementation and invariants | Offline evidence |
 | --- | --- | --- |
 | A · Scheduling | `src/services/tools/` shares limit parsing. The streaming executor tracks tool IDs, honors exclusive barriers, drains only deliverable results, and handles missing, repeated and rejected outcomes. `src/query.ts` and `src/services/api/claude.ts` consult dispatch state before automatic fallback. | `trials/executor.mjs` and `schedule.mjs`. Both schedulers produced 14 results in each of four cap tests. Peaks were 1, 2, 4 and 10. The base streaming fixture reached 12 at each cap. A late cancellation preserves a completed result. `wire.ts` simulates a reset after a native tool block with one SDK request and zero fallbacks. |
-| B · Proxy | `refuseless-anthropic-proxy.py` forwards native blocks incrementally and buffers text per block for DSML repair. It validates JSON, preserves explicit truncation reasons, reindexes blocks, suppresses duplicate representations, and wakes followers on completion, error or close. Failed streams are evicted. | `trials/proxy_stream_test.py` has 16 tests. Loopback proves early delivery. Synthetic responses exercise split DSML, both duplicate orders, malformed input, interrupted streams, followers and JSON fallback. |
+| B · Proxy | `refuseless-anthropic-proxy.py` forwards native blocks incrementally and buffers text per block for DSML repair. It validates JSON, preserves explicit truncation reasons, reindexes blocks, suppresses duplicate representations, and wakes followers on completion, error or close. Failed streams and invalid non-streaming bodies are evicted. | `trials/proxy_stream_test.py` has 18 tests. Loopback proves early delivery. Synthetic responses exercise split DSML, both duplicate orders, malformed input, interrupted streams, followers and JSON fallback. |
 | C · Send Now | `PromptInput.tsx` routes through normal submission. `REPL.tsx` transfers registered work without restarting it. `queueProcessor.ts` batches consecutive inputs of the same mode and priority. `messageQueueManager.ts` prevents mid-turn delivery across a shell or slash boundary. `handlePromptSubmit.ts` forwards each draft’s own images. | `sendNow.test.ts` and `trials/send.ts` exercise bindings, disposition, a simulated child behind the real shell wrapper, queue order, input expansion, named-agent selection and third-draft image forwarding. |
-| D · Tool Search | `providerCapabilities.ts` identifies the official hostname and a launcher-marked loopback. `fexor-launch.sh` passes a scoped Flash capability. `toolSearch.ts`, `api.ts` and `claude.ts` retain deferred declarations and references on supported requests and omit Anthropic cache annotations on recognized DeepSeek endpoints. | `scripts/fexorLaunch.test.ts` uses a stub executable. `trials/wire.ts` captures serialized SDK parameters for 11 combinations over initial, discovered and restored histories. Pro and unknown hosts default to ordinary declarations. |
+| D · Tool Search | `providerCapabilities.ts` identifies the official hostname and a launcher-marked loopback. The Unix and Windows launchers scope deferred loading to official Flash. `toolSearch.ts`, `api.ts` and `claude.ts` retain deferred declarations and references on supported requests and omit Anthropic cache annotations for both Flash profiles. | `scripts/fexorLaunch.test.ts` uses a stub executable. `trials/wire.ts` captures serialized SDK parameters for 13 combinations over initial, discovered and restored histories. Pro and unknown hosts default to ordinary declarations. |
 | E · Agents and memory | `agentConcurrency.ts` removes canceled waiters and returns an idempotent release. `runAgent.ts` releases in finally. `sessionMemory.ts` checks the requested path, Edit ID, successful result and abort state before recording progress. Extraction state clears in finally. | Agent and memory tests plus `trials/memory.ts`. A throw and a returned failed edit left the cursor unset. A subsequent confirmed edit advanced it. The opt-out suppressed another writer call. |
 | F · MCP | `mcpSkills.ts` requires resources and the skills extension, validates complete pages and tracks cursor and URI identity. Names include a stable server/URI suffix. The cache checks connection identity and expiry on lookup. Invalid bodies trigger a same-URI refresh. Static manifests require UTF-8 byte length and SHA-256. Dynamic resources have no declared digest. Parsed frontmatter must match. `ReadMcpResourceTool` checks declared supporting files on read. Legacy `skill://` discovery stays eager. | `mcpSkills.test.ts` lists 100 entries in two pages with zero body reads. `trials/skills.ts` covers malformed pages, refresh, stale entries and collisions. `trials/sdk.ts` connects the real SDK in memory twice, verifies invalidation and rejects a modified supporting file. |
 | G · Context | `claudemd.ts` checks both Claude locations per directory. It falls back to `AGENTS.md` when neither provides instructions. Previously included files retain precedence. Cache keys include the working directory, additional roots and external-include option. | `trials/agents-instructions.ts` and `dirs.ts` exercise synthetic trees, nested and sibling isolation, includes, repeated visits and directory changes. |
 | H · Review | `App.tsx` supplies views through `DiffHost`. The command registry stays independent of the rendering tree. Path-based selection survives reordered files. Refresh waits for both Git operations. Narrow or overlay layouts hide the panel. | `diff.test.ts` checks routing and draft planning. `check-diff.sh` renders the classic dialog at 48, 88 and 144 columns, clicks Next, file seven and Ask in the panel, and measures peak refresh concurrency of one even when stats fail. |
+
+## Provider verification
+
+`trials/wire.ts` exercises the streaming executor with a simulated write. A stream reset after dispatch produced one SDK request, one write, one terminal result and no automatic fallback. The request captures also cover both providers, previous-message stability, MCP ordering and restored history.
+
+`trials/cache.ts` supplies synthetic usage. Each profile finished with 800 cached input tokens and zero uncached tokens. A local replay added no duplicate estimated charge. Seven simulated errors per profile produced no second SDK call.
+
+Both binaries built on macOS, Ubuntu and Windows 11. A separate two-turn loopback check drove `cli-dev` with tools disabled on each platform for both profiles. Each run made two requests. The earlier messages, model and system prefix stayed stable. The stub supplied 123 uncached and zero cached input tokens on turn one, then 23 uncached and 100 cached on turn two. These injected values test accounting. The check did not contact either provider.
 
 ## Reproduce on Ubuntu
 
@@ -47,7 +55,7 @@ bun run build
 ./cli --version
 ```
 
-The fixture-only command and rendered checks passed. The full suite exited 1 with 184 passes and one failure across 29 files. The original handoff had 179 passes. Five added Bun tests cover launcher defaults, dialog fallback, a verified supporting resource and two draft cases. The standalone fixtures and Python tests are separate from the Bun count.
+The fixture-only command and rendered checks passed. The full suite exited 1 with 184 passes and one failure across 29 files. The standalone fixtures and Python tests are separate from the Bun count.
 
 The same protected verification test failed on the base and candidate with `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`. Keep this failure visible. The sandbox behavior was unchanged.
 
@@ -58,12 +66,12 @@ node --max-old-space-size=12000 node_modules/typescript/bin/tsc --noEmit --prett
 bun node_modules/.bin/depcruise src --config .dependency-cruiser.cjs --output-type json
 ```
 
-TypeScript exited 2 on both. Normalizing checkout paths and line/column offsets, the diagnostic multiset went from 1,471 to 1,468 with zero additions. The JSON graph comparison found 6,626 then 6,608 distinct directed violation pairs with zero additions. A successful JSON export does not clear the backlog.
+For the original `0481a87` to `daaf0fb9` comparison, TypeScript exited 2 on both. Normalizing checkout paths and line/column offsets, the diagnostic multiset went from 1,471 to 1,468 with zero additions. The JSON graph comparison found 6,626 then 6,608 distinct directed violation pairs with zero additions. The later Flash comparison retained 1,468 TypeScript diagnostics. The graph counts describe only the original harness comparison.
 
-## Remaining checks for Kimi
+## Remaining verification gaps
 
 1. Run a fully mounted REPL through Send Now during foreground work, rapid key repeats, agent switches and a terminal resize. The fixtures isolate the key map, queue, shell wrapper, draft decisions and rendered views. They do not simulate every physical terminal or a full remote session.
 2. Exercise a real MCP resource-list notification through the mounted connection manager. The SDK fixture explicitly invalidates the cache. `getMcpSkillByUri` is an adapter entry point. No new interactive URI picker or supporting-file browser is provided.
-3. Keep model and provider comparisons separate. A serialized request proves its shape. It cannot establish vendor acceptance, cache reuse, task quality or throughput. No live inference, paid requests or provider profiles were used.
+3. Keep model and provider comparisons separate. A serialized request proves its shape. It cannot establish vendor acceptance, cache reuse, task quality or throughput. Launcher checks resolved local profiles with `--version`. No live inference or paid requests were made.
 4. Recheck the protected snapshot on a host supporting the required Bubblewrap operation. Compare against the same base before assigning a regression.
-5. Leave existing permission and prompt behavior, provider authentication, model choices and telemetry exclusions intact. The plugin refresh, TaskCompleted and model-assisted review paths were outside the edited code. No end-to-end claim is made for those paths.
+5. Plugin refresh, TaskCompleted and model-assisted review still need end-to-end coverage. The rendered review fixtures cover `/diff`.

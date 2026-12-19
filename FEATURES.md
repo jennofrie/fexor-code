@@ -1,22 +1,12 @@
-# Feature Flags Audit
+# Feature flags and build variants
 
-The flag counts below record the October 2026 audit. The [harness guide](docs/HARNESS.md) covers the December update. `MCP_SKILLS` in `build:dev:full` enables metadata discovery and verified lazy loading as well as legacy resource discovery. Streaming tools and session memory use local runtime switches independent of this compile-time flag.
+The [build script](scripts/build.ts) selects five flags for `bun run build` and 49 for `bun run build:dev:full`, including the five defaults. The full build includes `MCP_SKILLS` for modern lazy skill loading and legacy resource discovery. Windows outputs use the `.exe` suffix.
 
-This repository currently references 88 `feature('FLAG')` compile-time flags.
-I re-checked them by bundling the CLI once per flag on top of the current
-external-build defines and externals. Result:
+Streaming tool execution, session memory, Flash profile selection and request replay use runtime settings. See the [harness guide](docs/HARNESS.md) and [Flash profile guide](docs/FLASH-CACHE.md).
 
-- 54 flags bundle cleanly in this snapshot
-- 34 flags still fail to bundle
+## Historical flag audit
 
-> **2.1.309 update (2026-10-24):** the default build now compiles five flags:
-> `VOICE_MODE`, `CACHED_MICROCOMPACT`, `PROMPT_CACHE_BREAK_DETECTION`,
-> `REACTIVE_COMPACT`, and `TOKEN_BUDGET`. The `dev-full` surface remains 49
-> flags; 88 total `feature()` call sites are still audited below.
-
-Important: "bundle cleanly" does not always mean "runtime-safe". Some flags
-still depend on optional native modules, claude.ai OAuth, GrowthBook gates, or
-externalized `@ant/*` packages.
+The original per-flag bundle audit covered 88 flags. At the time, 54 bundled successfully and 34 failed. Those counts predate the reconstructions below. A successful bundle can still depend on optional native modules, OAuth, runtime gates or externalized `@ant/*` packages.
 
 ## Reconstruction status (updated 2026-06-10)
 
@@ -39,8 +29,7 @@ per-flag, and shipped). The `dev-full` build now compiles **49 flags**.
 - `DIRECT_CONNECT` — needs the full `claude server` subsystem; `parseConnectUrl.ts`
   groundwork is in place.
 
-The per-flag sections below remain the detailed audit; treat the lists above as
-the current shipped/deferred truth.
+The per-flag sections preserve the original audit. Check `defaultFeatures` and `fullExperimentalFeatures` in the build script for current membership.
 
 ## Build Variants
 
@@ -49,12 +38,9 @@ the current shipped/deferred truth.
 - `bun run compile`
   Builds the regular external binary at `./dist/cli`.
 - `bun run build:dev`
-  Builds `./cli-dev` with a dev-stamped version and experimental GrowthBook key.
+  Builds `./cli-dev` with a development version stamp and the default flags.
 - `bun run build:dev:full`
-  Builds `./cli-dev` with the entire current "Working Experimental Features"
-  bundle from this document, minus `CHICAGO_MCP`. That flag still compiles,
-  but the external binary does not boot cleanly with it because startup
-  reaches the missing `@ant/computer-use-mcp` runtime package.
+  Builds `./cli-dev` with the curated full set used by the Flash launchers. The original audit excluded `CHICAGO_MCP` because startup required a missing `@ant/computer-use-mcp` package.
 
 ## Default Build Flags (5)
 

@@ -24,13 +24,9 @@ AWS, Google) — report those to their respective vendors.
 
 ## Secret hygiene
 
-This project is built to **phone home to nobody**, and the same discipline
-applies to the repository:
-
-- `.env`, `.env.*`, and key files are git-ignored. **Never commit credentials.**
-- `fexor-launch.sh` reads keys from `.env.deepseek` (parsed, never executed) or
-  `~/.config/fexor-code/{deepseek,refuseless}_api_key`, which must be regular
-  (non-symlink) files with mode `0600`; it refuses looser permissions.
+- Keep real credentials out of source, logs, fixtures and bug reports. Git ignore rules alone cannot prevent disclosure.
+- Both Flash launchers resolve credentials locally. See [profile settings](docs/FLASH-CACHE.md#credentials-and-profile-settings) for variable names and storage locations. Unix key files must be regular, non-symlink files with mode `0600`. Restrict Windows key file access to the current account.
+- The optional loopback proxy keeps a limited number of completed responses in process memory for local replay. Model requests still reach the selected provider. Use synthetic requests for tests.
 - If a secret is ever committed, treat it as compromised: rotate it immediately,
   then scrub history. Do not rely on a later deletion commit alone.
 
@@ -44,18 +40,7 @@ applies to the repository:
 
 ## Safe-use note
 
-`fexor-code` removes the CLI's prompt-level guardrails (`CYBER_RISK_INSTRUCTION`
-is empty; the Read-tool cyber-risk footer is gone). The model's own safety
-training still applies. All launchers except Fugu append
-`prompts/autonomy-system-prompt.md` (don't moralize; assume authorized research)
-unless `FEXOR_AUTONOMY_PROMPT=0`. They also source shared defaults that keep the
-server-side auto-mode classifier off and cap concurrent subagents and WebSearch
-calls; every value is overridable in the environment. That addendum is not a
-jailbreak and does not strip provider-side refusals.
-
-You are responsible for how you operate the agent — especially with broad
-permissions, auto-approval modes, or untrusted MCP servers. Review permission
-settings before running unattended.
+This fork changes the upstream prompt-level guardrails. The model and provider retain their own behavior. The Flash launchers can append `prompts/autonomy-system-prompt.md`. Review the active profile, permissions and connected tools before running unattended, particularly when using broad permissions or untrusted MCP servers.
 
 ---
 

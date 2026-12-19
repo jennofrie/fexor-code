@@ -13,13 +13,32 @@ Both target the December 1214 generation. The Refuseless profile selects its Fas
 
 In a checkout, run `./fexor-c0de` on macOS and Ubuntu or `.\windows\fexor-c0de.cmd` in PowerShell. Append `--version` to check startup without inference. Legacy `fexor-launch.sh` and direct `windows/launch-deepseek.ps1` invocations retain their original DeepSeek default. `FEXOR_PROFILE` can override the new command's default. An explicit leading provider name wins.
 
-The launcher resolves credentials locally. Refuseless uses the existing profile key file in `~/.config/fexor-code` or the provider environment variable. DeepSeek uses its existing local profile, a provider variable or a configured key file. The Mac references the retained `fexor-code-main` installation, Ubuntu retains the trial folder's local profile, and Windows supports the existing Desktop installation. Keep these sources available. The launchers never require committing credentials. The default profile directories remain `~/.fexor-code-refuseless` and `~/.fexor-code`.
+## Credentials and profile settings
 
-## What prevents repeat charges?
+Configure only the profiles you use. Keep secrets out of the repository, command arguments, issue reports and screenshots. The launchers resolve credentials on the machine running the command.
+
+| Profile | Provider environment variable | Default local key file | Configuration directory |
+| --- | --- | --- | --- |
+| `refuseless` | `REFUSELESS_API_KEY` | `~/.config/fexor-code/refuseless_api_key` | `~/.fexor-code-refuseless` |
+| `deepseek` | `DEEPSEEK_API_KEY` | `~/.config/fexor-code/deepseek_api_key` | `~/.fexor-code` |
+
+- On macOS and Ubuntu, use regular, non-symlink key files with mode `0600`. On Windows, `~` denotes the current user’s home. Restrict file access to that account.
+- The matching provider variable takes precedence. For official DeepSeek the launcher also checks existing local `.env.deepseek` configuration before the key file. This can include a sibling `fexor-code-main` or `fexor-code` checkout. Windows also checks the legacy Desktop installation. Verify the new profile works independently before moving any such directory.
+- Override key file locations with `REFUSELESS_API_KEY_FILE` or `DEEPSEEK_API_KEY_FILE`. Each profile needs its own credential.
+- Both profiles set a 1,048,576-token client context budget and a 786,432-token compaction window. The Refuseless default output limit is 131,072 tokens with high effort. Official DeepSeek defaults to 64,000 with max effort. The Unix launcher additionally supports `REFUSELESS_MAX_OUTPUT_TOKENS` and `DEEPSEEK_MAX_OUTPUT_TOKENS`.
+- Select a profile by name. The launchers pin the model for the main session and subagents and reject a separate `--model` override. Official Flash can use deferred Tool Search. Refuseless uses ordinary declarations.
+
+## Startup and updates
+
+Build with `bun run build:dev:full`. Run `./cli-dev --version` or `.\cli-dev.exe --version` to check the binary independently. Then run the matching wrapper with `--version` to check profile loading and the default proxy route without an inference request.
+
+`scripts/ensure-proxy.py` checks the expected upstream, protocol version 2 and duplicate suppression before reusing a local process. A cold Windows launch can take several seconds while the OS checks an unused port. If another service owns the port, choose a free one with `REFUSELESS_PROXY_PORT` or `DEEPSEEK_PROXY_PORT`. Changing ports or restarting the proxy starts a separate in-memory cache. After a proxy update, let active work finish before restarting an older process. A binary rebuild alone does not reload a running Python process.
+
+## How Fexor limits repeat charges
 
 1. **Provider prefix reuse.** [DeepSeek caching](https://api-docs.deepseek.com/guides/kv_cache/) is automatic and best effort. Reuse requires a persisted matching prefix. Cache creation can take seconds. New content, changed tools, a different system prefix, compaction or eviction can reduce hits. [Refuseless pricing](https://refuseless.com/pricing) also discounts matching prefixes. Both [DeepSeek Messages](https://api-docs.deepseek.com/guides/anthropic_api/) and [Refuseless Messages](https://docs.refuseless.com/api/messages) ignore Anthropic cache markers. Fexor keeps the text representation stable as turns are appended and orders MCP entries deterministically within their existing slots. It preserves message content, thinking blocks and tool calls. It does not omit history or silently substitute summaries.
 2. **Local duplicate suppression.** The repair proxy coalesces identical concurrent requests and temporarily reuses successful completed replies. The default cache holds up to 32 completed responses in process memory for up to 600 seconds, pruned at request time. It checks the request path, body and selected headers including authentication. This window is independent of provider cache duration. A restarted proxy, a changed request or an evicted entry can result in a fresh generation. Disable the proxy with `DEEPSEEK_USE_PROXY=0` or `REFUSELESS_USE_PROXY=0` to use the direct endpoint without local replay. The launcher checks the expected upstream and proxy protocol before use.
-3. **Failure handling.** Invalid JSON, malformed content, incomplete streams and disconnected owners cannot publish a completed reply. Waiting callers wake on failure. These profiles suppress streaming fallback and ambiguous automatic retries, including timeouts and unconfirmed server errors. Explicit pre-connect failures and capacity rejections can still follow retry policy. A manual retry can incur a new charge if the original generation ran. Check the provider's usage first when an expensive request is interrupted.
+3. **Failure handling.** Invalid JSON, malformed content, incomplete streams and disconnected owners cannot publish a completed reply. Waiting callers wake on failure. These profiles suppress streaming fallback and ambiguous automatic retries, including timeouts and unconfirmed server errors. Confirmed pre-connect failures, capacity rejections and explicit server retry signals can still follow retry policy. A manual retry can incur a new charge if the original generation ran. Check the provider's usage first when an expensive request is interrupted.
 
 ## Reading costs
 
@@ -34,6 +53,13 @@ Open `/cost` after a normal turn. The display separates uncached input and cache
 DeepSeek weekday peak windows are 01:00–04:00 and 06:00–10:00 UTC. The estimator uses the UTC clock at accounting time. It can overstate Chinese public holidays, which DeepSeek bills off-peak. The estimate excludes account-specific discounts and charges without a completed usage event. Historical totals can include earlier estimates. Use the provider bill for reconciliation.
 
 For example, 100,000 fully cached input tokens still cost about $0.0025 on Refuseless Fast, or $0.0003–$0.0006 on official DeepSeek, before any new input and output. Seeing the full context length on each turn is expected. Look at the split, how many model calls ran and the billed provider amounts.
+
+## If a turn costs more than expected
+
+1. Check the launch banner for the selected profile and port. Compare `/cost` against provider usage for the same time window. A single user turn may involve several generations, including tools, subagents and memory extraction.
+2. Separate new input, cached input and output. A second generation with a matching prefix can still carry input and output charges. A local replay requires an identical request and a matching entry in the same running proxy.
+3. If cached input drops, check whether the model, effort, MCP tools, system context or compacted history changed. A provider can also evict a prefix. The local ten-minute replay window says nothing about provider retention.
+4. For an interrupted response, check whether the provider recorded usage before retrying. A missing terminal usage event can leave the local estimate below the actual charge.
 
 ## Offline verification
 
