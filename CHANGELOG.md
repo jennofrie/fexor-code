@@ -7,6 +7,13 @@ Claude Code snapshot version, currently `2.1.312`).
 
 ## [Unreleased]
 
+### Flash profiles and cache accounting · 2026-12-19
+
+- Add the portable `fexor-c0de` command with Refuseless Fast by default and an explicit `deepseek` profile. Preserve the legacy launcher default.
+- Keep the request prefix stable across appended turns and changing MCP registration order. Respect provider usage totals, including final zeroes. Estimate cached and uncached rates separately.
+- Coalesce duplicate requests and validate JSON before replay. Stop automatic retries when generation may already have started.
+- Check the proxy version and upstream on separate profile ports. Build native Windows executables with the correct suffix. See [Flash cache behavior](docs/FLASH-CACHE.md).
+
 ### Harness execution and review · 2026-12-19
 
 - Stream tools by default with the same per-executor limit as batch mode. Keep write barriers, reject repeated dispatch IDs and stop automatic fallback after dispatch.

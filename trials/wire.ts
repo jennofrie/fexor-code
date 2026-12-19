@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 globalThis.MACRO = { VERSION: "2.1.312", BUILD_TIME: "fixture" };
 process.env.NODE_ENV = "development";
+process.env.CLAUDE_CODE_ATTRIBUTION_HEADER = "0";
 import { mock } from "bun:test";
 global.fetch = async () => {
   throw Error("no network");
@@ -124,6 +125,22 @@ for (const [label, url, provider, model, kill, override] of [
   ],
   ["direct alone", "api.deepseek.com", "", "deepseek-flash", 0, ""],
   ["proxy alone", "127.0.0.1:8789", "deepseek", "deepseek-flash", 0, ""],
+  [
+    "refuseless direct",
+    "api.refuseless.com",
+    "refuseless",
+    "deepseek-v4.1-flash-abliterated-fast",
+    1,
+    "",
+  ],
+  [
+    "refuseless proxy",
+    "127.0.0.1:18788",
+    "refuseless",
+    "deepseek-v4.1-flash-abliterated-fast",
+    1,
+    "",
+  ],
   ["pro", "api.deepseek.com", "", "deepseek-v4-pro", 0, ""],
   ["beta opt out", "api.deepseek.com", "deepseek", "deepseek-flash", 1, ""],
   ["pro short", "api.deepseek.com", "", "deepseek-pro", 0, ""],
@@ -144,6 +161,8 @@ for (const [label, url, provider, model, kill, override] of [
     tool("mcp__x__alpha", true),
     tool("mcp__x__beta", true),
   ];
+  const prefixes = [];
+  let initialLength = 0;
   const results = [],
     schemas = [];
   for (const messages of [
@@ -158,7 +177,10 @@ for (const [label, url, provider, model, kill, override] of [
         messages,
         systemPrompt: ["fixture"],
         thinkingConfig: { type: "disabled" },
-        tools,
+        tools:
+          url !== "example.invalid" && messages.length > 1
+            ? [...tools.slice(0, -2), ...tools.slice(-2).reverse()]
+            : tools,
         signal: controller.signal,
         options: {
           model,
@@ -200,6 +222,15 @@ for (const [label, url, provider, model, kill, override] of [
         )
       );
 
+    initialLength ||= r.messages.length;
+    prefixes.push(
+      JSON.stringify([
+        r.model,
+        r.system,
+        r.tools,
+        r.messages.slice(0, initialLength),
+      ])
+    );
     schemas.push(JSON.stringify(r.tools));
     results.push(
       r.tools
@@ -211,6 +242,8 @@ for (const [label, url, provider, model, kill, override] of [
         JSON.stringify(r.messages).includes("cache_control")
     );
   }
+  if (url !== "example.invalid")
+    assert.equal(new Set(prefixes).size, 1, label + " changed the prefix");
   assert.equal(schemas[1], schemas[2]);
   assert.equal(results[1], results[2]);
   console.log(
@@ -231,8 +264,46 @@ delete process.env.CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK;
 sent = [];
 controller = new AbortController();
 resetAfterTool = true;
-let dispatched = false,
-  checked = 0,
+let writes = 0;
+mock.module("../src/services/tools/toolExecution.js", () => ({
+  async *runToolUse(block) {
+    writes++;
+    yield {
+      message: {
+        type: "user",
+        message: {
+          content: [
+            { type: "tool_result", tool_use_id: block.id, content: "saved" },
+          ],
+        },
+      },
+    };
+  },
+}));
+const { StreamingToolExecutor } =
+  await import("../src/services/tools/StreamingToolExecutor.js");
+const example = {
+  ...tool("Example", false),
+  isConcurrencySafe: () => false,
+  inputSchema: { safeParse: (input) => ({ success: true, data: input }) },
+};
+const active = new Set();
+const executor = new StreamingToolExecutor(
+  [example],
+  () => {
+    throw Error("unexpected permission path");
+  },
+  {
+    options: { tools: [example] },
+    abortController: controller,
+    setInProgressToolUseIDs: (update) => {
+      const next = update(active);
+      active.clear();
+      for (const id of next) active.add(id);
+    },
+  }
+);
+let checked = 0,
   fallbacks = 0;
 for await (const msg of queryModelWithStreaming({
   messages: history.slice(0, 1),
@@ -247,7 +318,7 @@ for await (const msg of queryModelWithStreaming({
     getToolPermissionContext: async () => ({}),
     hasDispatchedTools: () => {
       checked++;
-      return dispatched;
+      return executor.hasDispatchedTools();
     },
     onStreamingFallback: () => {
       fallbacks++;
@@ -255,16 +326,26 @@ for await (const msg of queryModelWithStreaming({
     },
   },
 })) {
-  if (
-    msg.type === "assistant" &&
-    msg.message.content.some((item) => item.type === "tool_use")
-  )
-    dispatched = true;
+  if (msg.type === "assistant") {
+    for (const block of msg.message.content) {
+      if (block.type === "tool_use") executor.addTool(block, msg);
+    }
+  }
 }
-assert.ok(dispatched);
+const results = [];
+for await (const update of executor.getRemainingResults()) {
+  if (update.message?.type === "user")
+    results.push(...update.message.message.content);
+}
+assert.equal(writes, 1);
+assert.deepEqual(
+  results.map((t) => [t.tool_use_id, t.content]),
+  [["tool_fixture", "saved"]]
+);
+assert.equal(active.size, 0);
 assert.ok(checked > 0);
 assert.equal(fallbacks, 0);
 assert.equal(sent.length, 1);
 console.log(
-  "PASS: reset after a native tool block reached the dispatch guard with one SDK request and zero fallbacks"
+  "PASS: reset after a native tool block reached the dispatch guard with one SDK request, one simulated write, one result and zero fallbacks"
 );

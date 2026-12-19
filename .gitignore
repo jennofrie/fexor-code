@@ -5,6 +5,8 @@ __pycache__/
 dist/
 /cli
 /cli-dev
+/cli.exe
+/cli-dev.exe
 /cli-bun-*
 /cli-dev-bun-*
 openclaw/

@@ -2,6 +2,7 @@ import type { BetaUsage as Usage } from '@anthropic-ai/sdk/resources/beta/messag
 import type { AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS } from 'src/services/analytics/index.js'
 import { logEvent } from 'src/services/analytics/index.js'
 import { setHasUnknownModelCost } from '../bootstrap/state.js'
+import { prefixCacheProvider } from './providerCapabilities.js'
 import { isFastModeEnabled } from './fastMode.js'
 import {
   CLAUDE_3_5_HAIKU_CONFIG,
@@ -161,7 +162,28 @@ function tokensToUSDCost(modelCosts: ModelCosts, usage: Usage): number {
   )
 }
 
+// Published per-million token estimates, 2026-12-19. Holiday discounts,
+// plan-specific pricing and credits remain authoritative on the provider bill.
+export function flashCosts(model: string, now = new Date()): ModelCosts | undefined {
+  const provider = prefixCacheProvider()
+  const id = model.toLowerCase().replace(/\[1m\]$/, '')
+  if (provider === 'refuseless' && id === 'deepseek-v4.1-flash-abliterated-fast') {
+    return { inputTokens: 0.12, promptCacheReadTokens: 0.025,
+      promptCacheWriteTokens: 0, outputTokens: 0.45, webSearchRequests: 0 }
+  }
+  if (provider !== 'deepseek' || id !== 'deepseek-flash') return undefined
+  const hour = now.getUTCHours()
+  const weekday = now.getUTCDay()
+  const peak = weekday > 0 && weekday < 6 &&
+    ((hour >= 1 && hour < 4) || (hour >= 6 && hour < 10))
+  const tier = peak ? 2 : 1
+  return { inputTokens: 0.15 * tier, promptCacheReadTokens: 0.003 * tier,
+    promptCacheWriteTokens: 0, outputTokens: 0.6 * tier, webSearchRequests: 0 }
+}
+
 export function getModelCosts(model: string, usage: Usage): ModelCosts {
+  const flash = flashCosts(model)
+  if (flash) return flash
   const shortName = getCanonicalName(model)
 
   // Check if this is an Opus model with fast mode active.
@@ -249,6 +271,8 @@ export function formatModelPricing(costs: ModelCosts): string {
  * Returns undefined if model is not found
  */
 export function getModelPricingString(model: string): string | undefined {
+  const flash = flashCosts(model)
+  if (flash) return formatModelPricing(flash)
   const shortName = getCanonicalName(model)
   if (shortName === firstPartyNameToCanonical(CLAUDE_SONNET_5_CONFIG.firstParty)) {
     return formatModelPricing(getSonnet5CostTier())

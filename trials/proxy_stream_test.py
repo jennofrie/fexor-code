@@ -115,12 +115,14 @@ class StreamingRepairTest(unittest.TestCase):
 
     def test_identical_resend_reuses_completed_stream(self):
         lines = messages(event("message_start", {"type": "message_start", "message": {"id": "msg"}}),
+                         event("message_delta", {"delta": {"stop_reason": "end_turn"}}),
                          event("message_stop", {"type": "message_stop"}))
         with patch.object(proxy, "_open_upstream", return_value=FakeResponse(lines)) as opened:
             first = proxy._stream_forward_once("/v1/messages", b'{"stream":true}', {}, {"Read"})
             expected = b"".join(first[3])
             self.assertEqual(expected, b"".join(lines))
             second = proxy._stream_forward_once("/v1/messages", b'{"stream":true}', {}, {"Read"})
+            self.assertEqual(second[2]["x-fexor-replay"], "1")
             self.assertEqual(b"".join(second[3]), expected)
             self.assertEqual(opened.call_count, 1)
 
@@ -128,11 +130,12 @@ class StreamingRepairTest(unittest.TestCase):
     def test_incomplete_and_error_streams_cannot_be_replayed(self):
         start = event("message_start", {"type": "message_start", "message": {}})
         stop = event("message_stop", {"type": "message_stop"})
-        for tail in [tool_group(), event("error", {"type": "error"}),
+        complete = event("message_delta", {"delta": {"stop_reason": "end_turn"}}) + stop
+        for tail in [stop, tool_group(), event("error", {"type": "error"}),
                      tool_group()[:3] + stop, [b"data: {bad}\n", b"\n"] + stop]:
             proxy._FLIGHTS.clear()
             with patch.object(proxy, "_open_upstream", side_effect=[
-                    FakeResponse(start + tail), FakeResponse(start + stop)]) as opened:
+                    FakeResponse(start + tail), FakeResponse(start + complete)]) as opened:
                 self.assertIn(b"event: error", b"".join(self.request()[3]))
                 self.assertIn(b"event: message_stop", b"".join(self.request()[3]))
                 self.assertEqual(opened.call_count, 2)
@@ -188,6 +191,7 @@ class StreamingRepairTest(unittest.TestCase):
 
     def test_duplicate_waits_for_owner_and_reuses_result(self):
         lines = (event("message_start", {"message": {}}) + text_group("reply")
+                 + event("message_delta", {"delta": {"stop_reason": "end_turn"}})
                  + event("message_stop", {"type": "message_stop"}))
         with patch.object(proxy, "_open_upstream", return_value=FakeResponse(lines)) as opened:
             owner = self.request()[3]
@@ -227,6 +231,51 @@ class StreamingRepairTest(unittest.TestCase):
             self.assertEqual([x["data"]["delta"]["text"] for x in output
                               if x["event"] == "content_block_delta"], ["answer"])
             self.assertEqual(output[-1]["event"], "message_stop")
+
+    def test_nonstream_validation_precedes_publication(self):
+        ok = b'{"type":"message","content":[{"type":"text","text":"ok"}]}'
+        for body in [b'null', b'{', b'{}', b'{"content":[]}', b'{"content":[{}]}',
+                     b'{"content":[{"type":"text","text":12}]}',
+                     b'{"content":[{"type":"tool_use","input":{}}]}']:
+            proxy._FLIGHTS.clear()
+            with patch.object(proxy, "_forward", side_effect=[
+                    (200, data, "application/json", {}) for data in (body, ok)]) as sent:
+                for expected in (502, 200, 200):
+                    result = proxy._forward_once("/v1/messages", b'{}', {})
+                    self.assertEqual(result[0], expected)
+                    if expected == 502:
+                        self.assertEqual(result[3]["x-should-retry"], "false")
+                        self.assertFalse(proxy._FLIGHTS)
+                    else:
+                        self.assertEqual(json.loads(result[1]), json.loads(ok))
+                self.assertEqual(result[3]["x-fexor-replay"], "1")
+                self.assertEqual(sent.call_count, 2)
+
+    def test_nonstream_bad_owner_wakes_waiter_without_poisoning_next_call(self):
+        entered, release = threading.Event(), threading.Event()
+        def invalid(*args):
+            entered.set()
+            release.wait(3)
+            return 200, b'{', "application/json", {}
+        def request():
+            return proxy._forward_once("/v1/messages", b'{}', {})
+        with patch.object(proxy, "_forward", side_effect=invalid) as sent, ThreadPoolExecutor(2) as pool:
+            owner = pool.submit(request)
+            self.assertTrue(entered.wait(2))
+            flight = next(iter(proxy._FLIGHTS.values()))
+            waiting = threading.Event()
+            wait = flight.done.wait
+            def observer(timeout):
+                waiting.set()
+                return wait(2)
+            with patch.object(flight.done, "wait", side_effect=observer):
+                follower = pool.submit(request)
+                self.assertTrue(waiting.wait(1))
+                release.set()
+                self.assertEqual(owner.result(timeout=2)[0], 502)
+                self.assertEqual(follower.result(timeout=2)[0], 502)
+                self.assertEqual(sent.call_count, 1)
+                self.assertFalse(proxy._FLIGHTS)
 
     def test_network_reset_wakes_waiters(self):
         def stream():

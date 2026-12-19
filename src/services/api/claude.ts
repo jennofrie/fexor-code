@@ -182,7 +182,7 @@ import { returnValue } from "src/utils/generators.js";
 import { headlessProfilerCheckpoint } from "src/utils/headlessProfiler.js";
 import { isMcpInstructionsDeltaEnabled } from "src/utils/mcpInstructionsDelta.js";
 import { calculateUSDCost } from "src/utils/modelCost.js";
-import { getProviderCapabilities } from "src/utils/providerCapabilities.js";
+import { getProviderCapabilities, prefixCacheProvider, stableMcpCatalog } from "src/utils/providerCapabilities.js";
 import { endQueryProfile, queryCheckpoint } from "src/utils/queryProfiler.js";
 import {
   modelSupportsAdaptiveThinking,
@@ -1066,6 +1066,7 @@ async function* queryModel(
   // Also naturally handles rollback/undo since removed messages won't be in the array.
   const previousRequestId = getPreviousRequestIdFromMessages(messages);
 
+  const automaticPrefix = prefixCacheProvider() !== undefined;
   const resolvedModel =
     getAPIProvider() === "bedrock" &&
     options.model.includes("application-inference-profile")
@@ -1212,7 +1213,7 @@ async function* queryModel(
     cacheEditingBetaHeader = betas.CACHE_EDITING_BETA_HEADER;
     const featureEnabled = isCachedMicrocompactEnabled();
     const modelSupported = isModelSupportedForCacheEditing(options.model);
-    cachedMCEnabled = featureEnabled && modelSupported;
+    cachedMCEnabled = !automaticPrefix && featureEnabled && modelSupported;
     const config = getCachedMCConfig();
     logForDebugging(
       `Cached MC gate: enabled=${featureEnabled} modelSupported=${modelSupported} model=${options.model} supportedModels=${jsonStringify(config.supportedModels)}`
@@ -1248,7 +1249,7 @@ async function* queryModel(
   // ToolSearchTool's prompt can list ALL available MCP tools. The filtering only affects
   // which tools are actually sent to the API, not what the model sees in tool descriptions.
   const toolSchemas = await Promise.all(
-    filteredTools.map((tool) =>
+    stableMcpCatalog(filteredTools).map((tool) =>
       toolToAPISchema(tool, {
         getToolPermissionContext: options.getToolPermissionContext,
         tools,
@@ -1711,6 +1712,7 @@ async function* queryModel(
       getAPIProvider() === "firstParty" &&
       options.querySource === "repl_main_thread";
     if (
+      !automaticPrefix &&
       cacheEditingHeaderLatched &&
       getAPIProvider() === "firstParty" &&
       options.querySource === "repl_main_thread" &&
@@ -1879,6 +1881,8 @@ async function* queryModel(
   let fallbackMessage: AssistantMessage | undefined;
   let maxOutputTokens = 0;
   let responseHeaders: globalThis.Headers | undefined = undefined;
+  let localReplay = false;
+  let accounted = false;
   let research: unknown = undefined;
   let isFastModeRequest = isFastMode; // Keep separate state as it may change if falling back
   let isAdvisorInProgress = false;
@@ -1963,6 +1967,7 @@ async function* queryModel(
         queryCheckpoint("query_response_headers_received");
         streamRequestId = result.request_id;
         streamResponse = result.response;
+        localReplay = result.response?.headers?.get("x-fexor-replay") === "1";
         return result.data;
       },
       {
@@ -2351,7 +2356,7 @@ async function* queryModel(
             break;
           }
           case "message_delta": {
-            usage = updateUsage(usage, part.usage);
+            usage = updateUsage(usage, part.usage, automaticPrefix);
             // Capture research from message_delta if available (internal only).
             // Always overwrite with the latest value. Also write back to
             // already-yielded messages since message_delta arrives after
@@ -2387,13 +2392,13 @@ async function* queryModel(
               lastMsg.message.stop_reason = stopReason;
             }
 
-            // Update cost
-            const costUSDForPart = calculateUSDCost(resolvedModel, usage);
-            costUSD += addToTotalSessionCost(
-              costUSDForPart,
-              usage,
-              options.model
-            );
+            // Prefix-cache providers send cumulative totals, possibly over
+            // multiple deltas. Account once on terminal message_stop below.
+            if (!automaticPrefix) {
+              costUSD += addToTotalSessionCost(
+                calculateUSDCost(resolvedModel, usage), usage, options.model
+              );
+            }
 
             const refusalMessage = getErrorMessageIfRefusal(
               part.delta.stop_reason,
@@ -2433,6 +2438,12 @@ async function* queryModel(
             break;
           }
           case "message_stop":
+            if (automaticPrefix && !accounted && !localReplay) {
+              accounted = true;
+              costUSD += addToTotalSessionCost(
+                calculateUSDCost(resolvedModel, usage), usage, options.model
+              );
+            }
             break;
         }
 
@@ -2608,6 +2619,7 @@ async function* queryModel(
       // and runs it again. See inc-4258.
       const disableFallback =
         options.hasDispatchedTools?.() ||
+        automaticPrefix ||
         isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK) ||
         getFeatureValue_CACHED_MAY_BE_STALE(
           "tengu_disable_streaming_to_non_streaming_fallback",
@@ -2756,7 +2768,9 @@ async function* queryModel(
       errorFromRetry.originalError instanceof APIError &&
       errorFromRetry.originalError.status === 404;
 
-    if (is404StreamCreationError && !options.hasDispatchedTools?.()) {
+    if (is404StreamCreationError && !automaticPrefix &&
+        !isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK) &&
+        !options.hasDispatchedTools?.()) {
       // 404 is thrown at .withResponse() before streamRequestId is assigned,
       // and CannotRetryError means every retry failed — so grab the failed
       // request's ID from the error header instead.
@@ -3064,10 +3078,21 @@ export function cleanupStream(
  */
 export function updateUsage(
   usage: Readonly<NonNullableUsage>,
-  partUsage: BetaMessageDeltaUsage | undefined
+  partUsage: BetaMessageDeltaUsage | undefined,
+  finalPrefixCounts = false
 ): NonNullableUsage {
   if (!partUsage) {
     return { ...usage };
+  }
+  // On the Messages APIs for both Flash profiles the final counters
+  // replace the start counters, including explicit zeroes.
+  if (finalPrefixCounts) {
+    usage = {
+      ...usage,
+      input_tokens: partUsage.input_tokens ?? usage.input_tokens,
+      cache_read_input_tokens: partUsage.cache_read_input_tokens ?? usage.cache_read_input_tokens,
+      cache_creation_input_tokens: partUsage.cache_creation_input_tokens ?? usage.cache_creation_input_tokens,
+    };
   }
   return {
     input_tokens:
@@ -3227,7 +3252,9 @@ export function addCacheBreakpoints(
   // point, so the write is a no-op merge on mycro (entry already exists)
   // and the fork doesn't leave its own tail in the KVCC. Dense pages are
   // refcounted and survive via the new hash either way.
-  const markerIndex = skipCacheWrite
+  // An ignored marker still changes the last text from a string to a block.
+  // Keep the previous request byte-stable when the next turn is appended.
+  const markerIndex = prefixCacheProvider() ? -1 : skipCacheWrite
     ? messages.length - 2
     : messages.length - 1;
   const result = messages.map((msg, index) => {

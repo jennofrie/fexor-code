@@ -571,6 +571,7 @@ def transform_anthropic_stream(lines: Any, tool_names: set[str], *, require_comp
     dsml_signatures: set[tuple[str, str]] = set()
     emitted_tool = False
     started = False
+    terminal_delta = False
     seen_indices: set[int] = set()
 
     for item in _parse_sse_lines(lines):
@@ -580,7 +581,7 @@ def transform_anthropic_stream(lines: Any, tool_names: set[str], *, require_comp
             raise ValueError("invalid SSE envelope")
         if event == "message":
             event = data.get("type", event)
-        if event == "error":
+        if event == "error" or "error" in data:
             raise ValueError("upstream stream error")
         if event == "message_start":
             if started or not isinstance(data.get("message"), dict):
@@ -588,7 +589,11 @@ def transform_anthropic_stream(lines: Any, tool_names: set[str], *, require_comp
             started = True
         elif require_complete and not started and event != "ping":
             raise ValueError("missing message start")
+        if event == "message_delta" and (data.get("delta") or {}).get("stop_reason"):
+            terminal_delta = True
         if event == "message_stop":
+            if require_complete and not terminal_delta:
+                raise ValueError("incomplete stream without a final stop reason")
             if states:
                 raise ValueError("unclosed content block")
             yield _sse(event, data)
@@ -820,16 +825,48 @@ def _prune_flights(now: float) -> None:
         _FLIGHTS.pop(k, None)
 
 
-def _forward_once(path: str, body: bytes, headers: dict[str, str]) -> Result:
+def _validated_message(raw: bytes, tool_names: set[str] | None) -> dict[str, Any]:
+    message = json.loads(raw)
+    if (not isinstance(message, dict) or message.get("error") is not None
+            or message.get("type", "message") != "message"
+            or not isinstance(message.get("content"), list)):
+        raise ValueError("invalid Messages response")
+    for block in message["content"]:
+        if not isinstance(block, dict) or not isinstance(block.get("type"), str) or not block["type"]:
+            raise ValueError("invalid content block")
+        if block["type"] == "text" and not isinstance(block.get("text"), str):
+            raise ValueError("invalid text block")
+        if block["type"] == "tool_use" and (
+                not isinstance(block.get("input"), dict)
+                or not all(isinstance(block.get(k), str) and block[k] for k in ("name", "id"))):
+            raise ValueError("invalid tool block")
+    if not message["content"] and not message.get("stop_reason"):
+        raise ValueError("missing completion")
+    return process_message(message, tool_names, CONFIG.log_path)
+
+
+def _forward_message(path: str, body: bytes, headers: dict[str, str], tool_names: set[str] | None) -> Result:
+    try:
+        status, raw, ctype, extra = _forward(path, body, headers)
+        if status != 200:
+            return status, raw, ctype, extra
+        # Validate and repair before publication. Followers receive the same
+        # repaired IDs, even when DSML conversion generated them locally.
+        message = _validated_message(raw, tool_names)
+        return 200, json.dumps(message, ensure_ascii=False, allow_nan=False).encode(), "application/json", extra
+    except Exception:
+        return 502, _error_body("proxy: invalid or incomplete upstream message"), "application/json", {"x-should-retry": "false"}
+
+
+def _forward_once(path: str, body: bytes, headers: dict[str, str], tool_names: set[str] | None = None) -> Result:
     """Send each distinct request upstream at most once.
 
     A resend of a request that is still in flight waits for that call; a
     resend of one that succeeded in the last dedup_ttl seconds gets its
-    answer. Harness retries (client timeout, dropped connection) therefore
-    never reach the provider a second time.
+    answer. Expiry, eviction or a failed owner can require a new request.
     """
     if not CONFIG.dedup:
-        return _forward(path, body, headers)
+        return _forward_message(path, body, headers, tool_names)
     key = _flight_key(path, body, headers)
     with _FLIGHTS_LOCK:
         _prune_flights(time.monotonic())
@@ -842,11 +879,9 @@ def _forward_once(path: str, body: bytes, headers: dict[str, str]) -> Result:
         log_line(CONFIG.log_path, f"dedup: resend of a request already sent upstream ({state}); reusing it")
         if not flight.done.wait(CONFIG.upstream_timeout + 60) or flight.result is None:
             return 504, _error_body("proxy: duplicate request timed out"), "application/json", {"x-should-retry": "false"}
-        return flight.result
-    try:
-        result = _forward(path, body, headers)
-    except Exception as exc:  # unknown state: assume the provider may have run it
-        result = 502, _error_body(f"proxy: {exc}"), "application/json", {"x-should-retry": "false"}
+        status, raw, ctype, extra = flight.result
+        return status, raw, ctype, {**extra, "x-fexor-replay": "1"}
+    result = _forward_message(path, body, headers, tool_names)
     with _FLIGHTS_LOCK:
         flight.result = result
         flight.finished_at = time.monotonic()
@@ -890,7 +925,7 @@ def _stream_forward_once(
                 _error_body("proxy: duplicate stream timed out"),
             ))
         status, cached, ctype, extra = flight.result
-        return status, ctype, extra, iter((cached,))
+        return status, ctype, {**extra, "x-fexor-replay": "1"}, iter((cached,))
 
     assert flight is not None
     resp = None
@@ -942,11 +977,7 @@ def _stream_forward_once(
 
         raw = resp.read()
         if status == 200:
-            message = json.loads(raw)
-            if (not isinstance(message, dict) or not isinstance(message.get("content"), list)
-                    or not all(isinstance(block, dict) and block.get("type") for block in message["content"])):
-                raise ValueError("invalid non-SSE response")
-            raw = message_to_sse(process_message(message, tool_names, CONFIG.log_path))
+            raw = message_to_sse(_validated_message(raw, tool_names))
             ctype = "text/event-stream"
         result = (status, raw, ctype, {})
     except Exception as exc:
@@ -1011,6 +1042,7 @@ class Handler(BaseHTTPRequestHandler):
                     {
                         "ok": True,
                         "upstream": CONFIG.upstream,
+                        "fexor_protocol": 2,
                         "dsml_repair": True,
                         "dedup": CONFIG.dedup,
                         "upstream_timeout_s": CONFIG.upstream_timeout,
@@ -1057,21 +1089,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_stream(status, chunks, ctype, extra)
                 return
             status, raw, ctype, extra = _forward_once(
-                upstream_path, upstream_body, dict(self.headers)
+                upstream_path, upstream_body, dict(self.headers), tool_names
             )
-            if status != 200:
-                self._send(status, raw, ctype, extra)
-                return
-            try:
-                msg = json.loads(raw)
-            except json.JSONDecodeError:
-                self._send(502, b'{"error":"upstream returned non-json"}', "application/json")
-                return
-            fixed = process_message(msg, tool_names, CONFIG.log_path)
-            if stream_requested:
-                self._send(200, message_to_sse(fixed), "text/event-stream")
-            else:
-                self._send(200, json.dumps(fixed, ensure_ascii=False).encode(), "application/json")
+            self._send(status, raw, ctype, extra)
             return
 
         # count_tokens and any other endpoint: transparent forward

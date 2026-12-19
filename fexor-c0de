@@ -1,0 +1,4 @@
+#!/bin/zsh
+# New command defaults to Refuseless Fast. An explicit profile always wins.
+export FEXOR_PROFILE="${FEXOR_PROFILE:-refuseless}"
+exec "${0:A:h}/fexor-launch.sh" "$@"

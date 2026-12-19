@@ -1,23 +1,31 @@
 #Requires -Version 5.1
-# fexor-code isolated launcher for Windows — DeepSeek-V4.1-Flash 1214 (vision).
-# Windows counterpart of the `deepseek` profile in ../fexor-launch.sh.
-# deepseek-flash is served by V4.1-Flash 1214 since 2026-12-14 (same id and
-# price as 1017). Every slot is pinned to it: deepseek-v4-pro has no vision,
-# and DeepSeek serves claude-opus* names with it. Effort max, 1,048,576 context.
-# Fexor binary reports 2.1.312.
-#
-# Usage:
-#   .\launch-deepseek.ps1                          # V4.1-Flash 1214 1M, effort max
-#   .\launch-deepseek.ps1 -p "explain this repo"
-#
-# API key sources (in order):
-#   1. .env.deepseek with ANTHROPIC_AUTH_TOKEN
-#   2. Shell env ANTHROPIC_AUTH_TOKEN
-#   3. Windows Credential Manager: cmdkey /generic:deepseek_api_key /user:fexor /pass:YOUR_KEY
+# Fexor Windows launcher. Use fexor-c0de.cmd [refuseless|deepseek].
+# Direct invocation retains the legacy DeepSeek default. The new command
+# defaults to Refuseless Fast. Both resolve their own local credentials.
 
 $ErrorActionPreference = "Stop"
 
-$env:CLAUDE_CONFIG_DIR = "$env:USERPROFILE\.fexor-code"
+$profileName = if ($env:FEXOR_PROFILE) { $env:FEXOR_PROFILE } else { "deepseek" }
+$forward = @($args)
+if ($forward.Count -gt 0 -and $forward[0] -in @("deepseek", "refuseless")) {
+    $profileName = $forward[0]
+    $forward = @($forward | Select-Object -Skip 1)
+}
+if ($profileName -notin @("deepseek","refuseless")) { throw "Choose deepseek or refuseless." }
+$profileName = $profileName.ToLowerInvariant()
+$official = $profileName -eq "deepseek"
+$env:FEXOR_PROVIDER = $profileName
+$env:CLAUDE_CONFIG_DIR = if ($official) { "$HOME\.fexor-code" } else { "$HOME\.fexor-code-refuseless" }
+$root = Split-Path $PSScriptRoot -Parent
+$env:FEXOR_FLASH_TOOL_SEARCH = $null
+if ($official -and !$env:CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS) { $env:FEXOR_FLASH_TOOL_SEARCH = "1" }
+# Never apply the other profile's inherited endpoint or authentication.
+foreach ($key in @("ANTHROPIC_API_KEY","ANTHROPIC_AUTH_TOKEN","ANTHROPIC_BASE_URL",
+        "CLAUDE_CODE_OAUTH_TOKEN","CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR","CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX","CLAUDE_CODE_USE_FOUNDRY","CLAUDE_CODE_USE_OPENAI",
+        "CLAUDE_CODE_USE_NVIDIA","CLAUDE_CODE_USE_GLM","CLAUDE_CODE_USE_QWEN")) {
+    Remove-Item "Env:$key" -ErrorAction SilentlyContinue
+}
 $ScriptDir = $PSScriptRoot
 . (Join-Path $ScriptDir "fexor-launcher-env.ps1")
 
@@ -26,15 +34,11 @@ $DEEPSEEK_FLASH_BARE = "deepseek-flash"
 $DEEPSEEK_FLASH_NAME = "DeepSeek-V4.1-Flash 1214"
 
 function Import-EnvFile([string]$Path) {
-    if (-not (Test-Path $Path)) { return }
-    Get-Content $Path | ForEach-Object {
-        $line = $_.Trim()
-        if ($line -match '^\s*#' -or $line -eq '') { return }
-        if ($line -match '^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$') {
-            $key = $Matches[1]; $val = $Matches[2].Trim('"').Trim("'")
-            if (-not [System.Environment]::GetEnvironmentVariable($key)) {
-                Set-Item -Path "Env:$key" -Value $val
-            }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return }
+    foreach ($line in [IO.File]::ReadLines($Path)) {
+        if ($line -match '^\s*(?:export\s+)?(?:ANTHROPIC_AUTH_TOKEN|DEEPSEEK_API_KEY)\s*=\s*(.*)$') {
+            $env:ANTHROPIC_AUTH_TOKEN = $Matches[1].Trim().Trim('"').Trim("'")
+            if ($env:ANTHROPIC_AUTH_TOKEN) { return }
         }
     }
 }
@@ -81,119 +85,107 @@ function Has-Arg([string]$Needle, [string[]]$ArgList) {
     return $false
 }
 
-$envFile = Join-Path (Split-Path $ScriptDir -Parent) ".env.deepseek"
-if (-not (Test-Path $envFile)) { $envFile = Join-Path $ScriptDir ".env.deepseek" }
-Import-EnvFile $envFile
-
-if (-not $env:ANTHROPIC_AUTH_TOKEN) {
-    $env:ANTHROPIC_AUTH_TOKEN = Get-WinCred "deepseek_api_key"
+$port = 18789
+$keyFile = Join-Path $HOME ".config\fexor-code\deepseek_api_key"
+if ($official) {
+    $upstream = "https://api.deepseek.com/anthropic"
+    $env:DEEPSEEK_SEARCH_BASE_URL = "https://api.deepseek.com"
+    $env:ANTHROPIC_AUTH_TOKEN = $env:DEEPSEEK_API_KEY
+    foreach ($file in @("$root\.env.deepseek","$ScriptDir\.env.deepseek",
+            "$root\..\fexor-code\.env.deepseek","$root\..\fexor-code-main\.env.deepseek",
+            "$([Environment]::GetFolderPath('Desktop'))\fexor-code\.env.deepseek")) {
+        if (!$env:ANTHROPIC_AUTH_TOKEN) { Import-EnvFile $file }
+    }
+    if ($env:DEEPSEEK_API_KEY_FILE) { $keyFile = $env:DEEPSEEK_API_KEY_FILE }
+    if ($env:DEEPSEEK_PROXY_PORT) { $port = [int]$env:DEEPSEEK_PROXY_PORT }
+    $useProxy = $env:DEEPSEEK_USE_PROXY -ne "0"
+    $defaultEffort = if ($env:DEEPSEEK_EFFORT) { $env:DEEPSEEK_EFFORT } else { "max" }
+    $env:MAX_THINKING_TOKENS = "32000"
+    $env:CLAUDE_CODE_MAX_OUTPUT_TOKENS = "64000"
+    $defaultThinking = if ($env:DEEPSEEK_THINKING) { $env:DEEPSEEK_THINKING } else { "enabled" }
+} else {
+    $upstream = "https://api.refuseless.com"
+    $port = if ($env:REFUSELESS_PROXY_PORT) { [int]$env:REFUSELESS_PROXY_PORT } else { 18788 }
+    $useProxy = $env:REFUSELESS_USE_PROXY -ne "0"
+    $keyFile = if ($env:REFUSELESS_API_KEY_FILE) { $env:REFUSELESS_API_KEY_FILE } else { "$HOME\.config\fexor-code\refuseless_api_key" }
+    $env:ANTHROPIC_AUTH_TOKEN = $env:REFUSELESS_API_KEY
+    $DEEPSEEK_FLASH_MAIN = "deepseek-v4.1-flash-abliterated-fast"
+    $DEEPSEEK_FLASH_BARE = $DEEPSEEK_FLASH_MAIN
+    $DEEPSEEK_FLASH_NAME = "DeepSeek V4.1 Flash 1214 Abliterated Fast"
+    $defaultEffort = if ($env:REFUSELESS_EFFORT) { $env:REFUSELESS_EFFORT } else { "high" }
+    $env:CLAUDE_CODE_MAX_OUTPUT_TOKENS = "131072"
+    $defaultThinking = "enabled"
 }
-if (-not $env:ANTHROPIC_AUTH_TOKEN) {
-    Write-Host "[launch-deepseek] WARNING: ANTHROPIC_AUTH_TOKEN is not set." -ForegroundColor Yellow
-    Write-Host "  Add it to Windows Credential Manager with:" -ForegroundColor Yellow
-    Write-Host "    cmdkey /generic:deepseek_api_key /user:fexor /pass:YOUR_KEY" -ForegroundColor Cyan
-    Write-Host "  Or create .env.deepseek with:" -ForegroundColor Yellow
-    Write-Host "    ANTHROPIC_AUTH_TOKEN=YOUR_KEY" -ForegroundColor Cyan
+if (!$env:ANTHROPIC_AUTH_TOKEN -and (Test-Path -LiteralPath $keyFile -PathType Leaf)) {
+    $env:ANTHROPIC_AUTH_TOKEN = [IO.File]::ReadAllText($keyFile).Trim()
 }
-
-$env:ANTHROPIC_BASE_URL = "https://api.deepseek.com/anthropic"
-# DeepSeek caches by exact prompt prefix. The billing header at the top of the
-# system prompt varies per request and would re-bill the whole prompt.
-if (-not $env:CLAUDE_CODE_ATTRIBUTION_HEADER) { $env:CLAUDE_CODE_ATTRIBUTION_HEADER = "0" }
-
+if (!$env:ANTHROPIC_AUTH_TOKEN) { $env:ANTHROPIC_AUTH_TOKEN = Get-WinCred ($profileName + "_api_key") }
+if (!$env:ANTHROPIC_AUTH_TOKEN) { throw "No local API credential for $profileName." }
+$env:DEEPSEEK_API_KEY = $null
+$env:REFUSELESS_API_KEY = $null
+if (Has-Arg '--model' $forward) { throw "Select the profile instead of overriding --model." }
+for ($i=0; $i -lt $forward.Count; $i++) {
+    if ($forward[$i] -eq "--effort") { $defaultEffort = $forward[$i+1] }
+    elseif ($forward[$i] -like "--effort=*") { $defaultEffort = $forward[$i].Substring(9) }
+}
+if (!$official) {
+    if ($defaultEffort -notin @("high","max")) { throw "Refuseless supports high or max effort." }
+    $env:MAX_THINKING_TOKENS = if ($defaultEffort -eq "max") { "31999" } else { "16000" }
+}
+$env:CLAUDE_CODE_EFFORT_LEVEL = $defaultEffort
+$env:ANTHROPIC_BASE_URL = $upstream
+if ($useProxy) {
+    & python (Join-Path $root "scripts\ensure-proxy.py") "$port" $upstream $keyFile $env:CLAUDE_CONFIG_DIR
+    if ($LASTEXITCODE -ne 0) { throw "Failed to verify the local $profileName proxy." }
+    $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:$port"
+}
+if (!$env:CLAUDE_CODE_ATTRIBUTION_HEADER) { $env:CLAUDE_CODE_ATTRIBUTION_HEADER = "0" }
 $selectedMain = $DEEPSEEK_FLASH_MAIN
 $selectedName = $DEEPSEEK_FLASH_NAME
-
-$defaultThinking = if ($env:DEEPSEEK_THINKING) { $env:DEEPSEEK_THINKING } else { "enabled" }
-$defaultEffort = "max"
-if ($env:DEEPSEEK_EFFORT -and $env:DEEPSEEK_EFFORT.ToLower() -in @('high', 'medium', 'low')) {
-    $defaultEffort = $env:DEEPSEEK_EFFORT.ToLower()
-}
-
+$env:CLAUDE_CODE_MAX_CONTEXT_TOKENS = "1048576"
+$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = "786432"
 $env:ANTHROPIC_MODEL = $selectedMain
 $env:ANTHROPIC_DEFAULT_OPUS_MODEL = $selectedMain
 $env:ANTHROPIC_DEFAULT_FABLE_MODEL = $selectedMain
 $env:ANTHROPIC_DEFAULT_SONNET_MODEL = $selectedMain
 $env:ANTHROPIC_DEFAULT_HAIKU_MODEL = $DEEPSEEK_FLASH_BARE
-$env:ANTHROPIC_DEFAULT_OPUS_MODEL_NAME = $selectedName
-$env:ANTHROPIC_DEFAULT_SONNET_MODEL_NAME = $selectedName
-$env:ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME = $DEEPSEEK_FLASH_NAME
-$env:ANTHROPIC_DEFAULT_OPUS_MODEL_DESCRIPTION = "$selectedName via official API - 1M context, 384K max output, max effort"
-$env:ANTHROPIC_DEFAULT_SONNET_MODEL_DESCRIPTION = "$selectedName via official API - 1M context, 384K max output, max effort"
-$env:ANTHROPIC_DEFAULT_HAIKU_MODEL_DESCRIPTION = "$DEEPSEEK_FLASH_NAME via official API - 1M context, 384K max output, max effort"
-$env:CLAUDE_CODE_SUBAGENT_MODEL = if ($env:DEEPSEEK_SUBAGENT_MODEL) { $env:DEEPSEEK_SUBAGENT_MODEL } else { $DEEPSEEK_FLASH_BARE }
-
+foreach ($slot in @("OPUS","SONNET","HAIKU","FABLE")) {
+    Set-Item "Env:ANTHROPIC_DEFAULT_${slot}_MODEL_NAME" $selectedName
+    Set-Item "Env:ANTHROPIC_DEFAULT_${slot}_MODEL_DESCRIPTION" "$selectedName via $profileName - 1M context"
+}
+$env:CLAUDE_CODE_SUBAGENT_MODEL = $DEEPSEEK_FLASH_BARE
 $env:ANTHROPIC_DEFAULT_OPUS_MODEL_SUPPORTED_CAPABILITIES = "thinking,effort,max_effort"
 $env:ANTHROPIC_DEFAULT_SONNET_MODEL_SUPPORTED_CAPABILITIES = "thinking,effort,max_effort"
 $env:ANTHROPIC_DEFAULT_HAIKU_MODEL_SUPPORTED_CAPABILITIES = "thinking,effort,max_effort"
 $env:CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING = "1"
-$env:MAX_THINKING_TOKENS = "16000"
-$env:CLAUDE_CODE_MAX_CONTEXT_TOKENS = if ($env:CLAUDE_CODE_MAX_CONTEXT_TOKENS) { $env:CLAUDE_CODE_MAX_CONTEXT_TOKENS } else { "1048576" }
-$env:CLAUDE_CODE_AUTO_COMPACT_WINDOW = if ($env:CLAUDE_CODE_AUTO_COMPACT_WINDOW) { $env:CLAUDE_CODE_AUTO_COMPACT_WINDOW } else { "786432" }
-$env:CLAUDE_CODE_MAX_OUTPUT_TOKENS = if ($env:CLAUDE_CODE_MAX_OUTPUT_TOKENS) { $env:CLAUDE_CODE_MAX_OUTPUT_TOKENS } elseif ($env:DEEPSEEK_MAX_OUTPUT_TOKENS) { $env:DEEPSEEK_MAX_OUTPUT_TOKENS } else { "64000" }
 $env:API_TIMEOUT_MS = if ($env:API_TIMEOUT_MS) { $env:API_TIMEOUT_MS } else { "3000000" }
 $env:CLAUDE_CODE_AUTO_MODE_SERVER = if ($env:CLAUDE_CODE_AUTO_MODE_SERVER) { $env:CLAUDE_CODE_AUTO_MODE_SERVER } else { "0" }
 $env:CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS = "1"
 $env:DISABLE_INTERLEAVED_THINKING = "1"
 $env:CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1"
 $env:CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK = "1"
-if (-not $env:CLAUDE_CODE_EFFORT_LEVEL) { $env:CLAUDE_CODE_EFFORT_LEVEL = $defaultEffort }
-
-$pythonScript = @"
-import json, pathlib, sys
-base = pathlib.Path(sys.argv[1]); base.mkdir(parents=True, exist_ok=True)
-flash, flash_name = sys.argv[2:4]
-options = [
-    {"value": flash, "label": flash_name,
-     "description": f"{flash_name} via official API - 1M context, 384K max output, max effort",
-     "descriptionForModel": f"{flash_name} via official API - 1M context, 384K max output, max effort"},
-]
-cj = base / ".claude.json"
-try: d = json.loads(cj.read_text())
-except Exception: d = {}
-d["additionalModelOptionsCache"] = options; cj.write_text(json.dumps(d, indent=2))
-sj = base / "settings.json"
-try: s = json.loads(sj.read_text())
-except Exception: s = {}
-s.pop("availableModels", None); s.pop("model", None); sj.write_text(json.dumps(s, indent=2))
-"@
-
-$_py3 = Get-Command python3 -ErrorAction SilentlyContinue
-$_py  = Get-Command python  -ErrorAction SilentlyContinue
-$pythonExe = if ($_py3) { $_py3.Source } elseif ($_py) { $_py.Source } else { $null }
-if ($pythonExe) {
-    try { & $pythonExe -c $pythonScript $env:CLAUDE_CONFIG_DIR $DEEPSEEK_FLASH_MAIN $DEEPSEEK_FLASH_NAME 2>$null } catch {}
-}
-
 $launchArgs = [System.Collections.Generic.List[string]]::new()
-if (-not (Has-Arg '--model' $args)) {
-    $launchArgs.Add('--model'); $launchArgs.Add($selectedMain)
-} else {
-    for ($i = 0; $i -lt $args.Count; $i++) {
-        if ($args[$i] -like '--model=*') { $args[$i] = "--model=$selectedMain" }
-        elseif ($args[$i] -eq '--model' -and $i + 1 -lt $args.Count) { $args[$i + 1] = $selectedMain }
-    }
-}
-if (-not (Has-Arg '--effort' $args)) {
+$launchArgs.Add('--model'); $launchArgs.Add($selectedMain)
+if (-not (Has-Arg '--effort' $forward)) {
     $launchArgs.Add('--effort'); $launchArgs.Add($env:CLAUDE_CODE_EFFORT_LEVEL)
 }
-if (-not (Has-Arg '--thinking' $args)) {
+if (-not (Has-Arg '--thinking' $forward)) {
     $launchArgs.Add('--thinking'); $launchArgs.Add($defaultThinking)
 }
 # Shared autonomy addendum unless the user supplied one.
 $autonomyPrompt = Join-Path (Split-Path $ScriptDir -Parent) "prompts\autonomy-system-prompt.md"
-if (-not (Has-Arg '--append-system-prompt' $args) -and
-    -not (Has-Arg '--append-system-prompt-file' $args) -and
+if (-not (Has-Arg '--append-system-prompt' $forward) -and
+    -not (Has-Arg '--append-system-prompt-file' $forward) -and
     (Test-Path $autonomyPrompt)) {
     $launchArgs.Add('--append-system-prompt-file'); $launchArgs.Add($autonomyPrompt)
 }
 
-$launchArgs.AddRange([string[]]$args)
+$launchArgs.AddRange([string[]]$forward)
 
 $cliBin = Join-Path (Split-Path $ScriptDir -Parent) "cli-dev.exe"
 if (-not (Test-Path $cliBin)) { $cliBin = Join-Path (Split-Path $ScriptDir -Parent) "cli-dev" }
 if (-not (Test-Path $cliBin)) { $cliBin = Join-Path $ScriptDir "cli-dev.exe" }
 if (-not (Test-Path $cliBin)) { $cliBin = Join-Path $ScriptDir "cli-dev" }
-Write-Host "[launch-deepseek] model=$selectedMain  effort=$($env:CLAUDE_CODE_EFFORT_LEVEL)  thinking=$defaultThinking  compact=$($env:CLAUDE_CODE_AUTO_COMPACT_WINDOW)  out=$($env:CLAUDE_CODE_MAX_OUTPUT_TOKENS)"
+[Console]::Error.WriteLine("[fexor-c0de] profile=$profileName model=$selectedMain base=$env:ANTHROPIC_BASE_URL effort=$defaultEffort")
 & $cliBin @launchArgs
 exit $LASTEXITCODE

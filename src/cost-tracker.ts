@@ -1,5 +1,6 @@
 import type { BetaUsage as Usage } from '@anthropic-ai/sdk/resources/beta/messages/messages.mjs'
 import chalk from 'chalk'
+import { prefixCacheProvider } from './utils/providerCapabilities.js'
 import {
   addToTotalCostState,
   addToTotalLinesChanged,
@@ -187,7 +188,7 @@ function formatModelUsage(): string {
   // Accumulate usage by short name
   const usageByShortName: { [shortName: string]: ModelUsage } = {}
   for (const [model, usage] of Object.entries(modelUsageMap)) {
-    const shortName = getCanonicalName(model)
+    const shortName = prefixCacheProvider() ? model : getCanonicalName(model)
     if (!usageByShortName[shortName]) {
       usageByShortName[shortName] = {
         inputTokens: 0,
@@ -211,11 +212,15 @@ function formatModelUsage(): string {
 
   let result = 'Usage by model:'
   for (const [shortName, usage] of Object.entries(usageByShortName)) {
+    const total = usage.inputTokens + usage.cacheReadInputTokens
+    const reuse = prefixCacheProvider() && total > 0
+      ? `, ${(100 * usage.cacheReadInputTokens / total).toFixed(1)}% input cached`
+      : ''
     const usageString =
-      `  ${formatNumber(usage.inputTokens)} input, ` +
+      `  ${formatNumber(usage.inputTokens)} ${prefixCacheProvider() ? 'uncached input' : 'input'}, ` +
       `${formatNumber(usage.outputTokens)} output, ` +
       `${formatNumber(usage.cacheReadInputTokens)} cache read, ` +
-      `${formatNumber(usage.cacheCreationInputTokens)} cache write` +
+      `${formatNumber(usage.cacheCreationInputTokens)} cache write` + reuse +
       (usage.webSearchRequests > 0
         ? `, ${formatNumber(usage.webSearchRequests)} web search`
         : '') +
@@ -228,6 +233,7 @@ function formatModelUsage(): string {
 export function formatTotalCost(): string {
   const costDisplay =
     formatCost(getTotalCostUSD()) +
+    (prefixCacheProvider() ? ' (estimated, see provider for actual charges)' : '') +
     (hasUnknownModelCost()
       ? ' (costs may be inaccurate due to usage of unknown models)'
       : '')

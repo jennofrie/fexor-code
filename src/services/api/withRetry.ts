@@ -1,3 +1,4 @@
+import { uncertainGeneration } from '../../utils/providerCapabilities.js'
 import { feature } from 'bun:bundle'
 import type Anthropic from '@anthropic-ai/sdk'
 import {
@@ -257,6 +258,12 @@ export async function* withRetry<T>(
       return await operation(client, attempt, retryContext)
     } catch (error) {
       lastError = error
+      if (error instanceof APIError && uncertainGeneration(
+        error.status, error.headers?.get('x-should-retry'),
+        (error.cause as { code?: string } | undefined)?.code,
+      )) {
+        throw new CannotRetryError(error, retryContext)
+      }
       authRefreshHandledForLastError = false
       logForDebugging(
         `API error (attempt ${attempt}/${maxRetries + 1}): ${error instanceof APIError ? `${error.status} ${error.message}` : errorMessage(error)}`,

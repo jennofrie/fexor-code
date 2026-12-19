@@ -225,13 +225,13 @@ The source still carries these provider adapters. The shipped launcher uses only
 
 ## 🚀 Launcher
 
-One script, `fexor-launch.sh` (the `fexor-code` / `free-code` commands link to it). It has two profiles. Both are **DeepSeek V4.1 Flash with vision**, and each keeps its own config dir, key, proxy port and limits.
+Run `fexor-c0de` for Refuseless Fast or `fexor-c0de deepseek` for official DeepSeek. From the repository, use `./fexor-c0de` on macOS and Ubuntu or `.\windows\fexor-c0de.cmd` in PowerShell. The existing `fexor-launch.sh` entry point retains DeepSeek as its default. See [cache, costs and deployment](docs/FLASH-CACHE.md). Both are **DeepSeek V4.1 Flash with vision**, and each keeps its own config dir, key, proxy port and limits.
 
 <!-- prettier-ignore -->
 | Profile | Model on every slot | Provider | Effort | Output | Config dir | Proxy |
 | --- | --- | --- | --- | ---: | --- | --- |
-| `deepseek` (default) | `deepseek-flash[1m]` = **DeepSeek-V4.1-Flash 1214** | DeepSeek official `api.deepseek.com/anthropic` | max (low/medium/high/max) | 64K (384K via `DEEPSEEK_MAX_OUTPUT_TOKENS`) | `~/.fexor-code` | `127.0.0.1:8789` |
-| `refuseless` | `deepseek-v4.1-flash-abliterated-fast` (fast tier) | Refuseless `api.refuseless.com` | high (high/max) | 131,072 | `~/.fexor-code-refuseless` | `127.0.0.1:8788` |
+| `deepseek` (legacy default) | `deepseek-flash[1m]` = **DeepSeek-V4.1-Flash 1214** | DeepSeek official `api.deepseek.com/anthropic` | max (low/medium/high/max) | 64K (384K via `DEEPSEEK_MAX_OUTPUT_TOKENS`) | `~/.fexor-code` | `127.0.0.1:18789` |
+| `refuseless` | `deepseek-v4.1-flash-abliterated-fast` (fast tier) | Refuseless `api.refuseless.com` | high (high/max) | 131,072 | `~/.fexor-code-refuseless` | `127.0.0.1:18788` |
 
 ```bash
 fexor-code                               # deepseek, effort max
@@ -247,9 +247,9 @@ FEXOR_CODING_HARNESS=1 fexor-code        # opt-in coding harness (verifier + LSP
 
 **Refuseless.** Since 2026-12-16 the profile uses the fast tier, `deepseek-v4.1-flash-abliterated-fast`, which Refuseless's site lists as the 1214 build (the API catalog does not name the build). Live catalog (2026-12-16): 1,048,576 context, 131,072 output, vision, $0.12 in / $0.45 out / $0.025 cached per 1M. The standard tier `deepseek-v4.1-flash-abliterated` ($0.11 / $0.38 / $0.019) is no longer used. The catalog's `deepseek-v4.1-flash-1214` is the non-abliterated model.
 
-**Both profiles:** 1,048,576 context budget, compact at 786,432, `--thinking enabled`, adaptive thinking and interleaved thinking off, auto-mode server classifier off, 50-minute API timeout. Both go through `refuseless-anthropic-proxy.py`, which repairs DSML tool calls that leak as text and sends each request upstream once. `*_USE_PROXY=0` bypasses it.
+**Both profiles:** 1,048,576 context budget, compact at 786,432, `--thinking enabled`, adaptive thinking and interleaved thinking off, auto-mode server classifier off, 50-minute API timeout. Both go through `refuseless-anthropic-proxy.py`, which repairs DSML tool calls that leak as text and coalesces identical requests while a matching flight is active or cached. `*_USE_PROXY=0` bypasses it.
 
-**Prompt cache (no re-billing).** Both providers cache by exact prompt prefix. `CLAUDE_CODE_ATTRIBUTION_HEADER=0` (from `scripts/fexor-launcher-env.inc.sh`) removes the per-request billing header. Effort and model stay in the process and are never written to `settings.json`, so a second terminal cannot change a running one. Choose effort at launch: switching it mid-chat rebuilds the cache.
+**Prompt reuse is best effort.** Both providers discount cached prefix tokens. A local replay suppresses a duplicate request. A new turn still sends history, and the provider determines which tokens qualify. Use `/cost` for the session estimate. Keep the model, effort and tools stable across turns.
 
 **Keys:**
 
@@ -268,7 +268,7 @@ All launchers source `scripts/fexor-launcher-env.inc.sh` (Windows: `windows/fexo
 | `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=20`      | Cap top-level concurrent subagents.                                                                                    |
 | `CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION=200` | Cap WebSearch calls per session.                                                                                       |
 
-Coding harness contract: **[docs/VERIFICATION_CONTRACT.md](docs/VERIFICATION_CONTRACT.md)**. Windows: `windows/launch-deepseek.ps1` (DeepSeek profile only).
+Coding harness contract: **[docs/VERIFICATION_CONTRACT.md](docs/VERIFICATION_CONTRACT.md)**. Windows supports both profiles via `windows/fexor-c0de.cmd`.
 
 ---
 

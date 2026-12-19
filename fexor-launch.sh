@@ -23,13 +23,13 @@
 #   FEXOR_PROFILE=refuseless fexor-code
 #   FEXOR_CODING_HARNESS=1 fexor-code  # opt-in coding harness (docs/VERIFICATION_CONTRACT.md)
 #
-# Prompt cache (no re-billing). Both providers cache by exact prompt prefix:
+# Best-effort prefix reuse and local replay of identical completed requests:
 #   - scripts/fexor-launcher-env.inc.sh sets CLAUDE_CODE_ATTRIBUTION_HEADER=0.
 #   - Effort and model stay in this process; settings.json never gets them,
 #     so a second launch cannot change a running session.
 #   - The DSML-repair proxy (refuseless-anthropic-proxy.py) appends a fixed
-#     note to the system prompt and sends each request upstream once.
-#   - Config dirs and proxy ports are unchanged, so --continue finds old chats.
+#     note to the system prompt and coalesces identical requests.
+#   - Config dirs are unchanged. Dedicated ports keep old proxies out of this path.
 #
 # Docs:
 #   https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code
@@ -181,7 +181,7 @@ if [[ "$PROFILE" == deepseek ]]; then
   MODEL_NAME="DeepSeek-V4.1-Flash 1214"
   MODEL_DESC="DeepSeek-V4.1-Flash 1214 via official API - vision, 1M context"
   UPSTREAM_BASE="${DEEPSEEK_BASE_URL:-https://api.deepseek.com/anthropic}"
-  PROXY_PORT="${DEEPSEEK_PROXY_PORT:-8789}"
+  PROXY_PORT="${DEEPSEEK_PROXY_PORT:-18789}"
   USE_PROXY="${DEEPSEEK_USE_PROXY:-1}"
   KEY_FILE="${DEEPSEEK_API_KEY_FILE:-$HOME/.config/fexor-code/deepseek_api_key}"
   EFFORT="${EFFORT:-${DEEPSEEK_EFFORT:-max}}"
@@ -210,7 +210,7 @@ else
   MODEL_NAME="DeepSeek V4.1 Flash Abliterated Fast"
   MODEL_DESC="DeepSeek V4.1 Flash Abliterated Fast (Refuseless fast tier) - vision, 1M context, 128K out"
   UPSTREAM_BASE="${REFUSELESS_BASE_URL:-https://api.refuseless.com}"
-  PROXY_PORT="${REFUSELESS_PROXY_PORT:-8788}"
+  PROXY_PORT="${REFUSELESS_PROXY_PORT:-18788}"
   USE_PROXY="${REFUSELESS_USE_PROXY:-1}"
   KEY_FILE="${REFUSELESS_API_KEY_FILE:-$HOME/.config/fexor-code/refuseless_api_key}"
   EFFORT="${EFFORT:-${REFUSELESS_EFFORT:-high}}"
@@ -242,21 +242,8 @@ mkdir -p "$CLAUDE_CONFIG_DIR"
 if [[ "$USE_PROXY" == "1" ]]; then
   PROXY_URL="http://127.0.0.1:${PROXY_PORT}"
   [[ -f "$SCRIPT_DIR/refuseless-anthropic-proxy.py" ]] || die "$SCRIPT_DIR/refuseless-anthropic-proxy.py is missing."
-  if ! curl -fsS --max-time 1 "$PROXY_URL/health" >/dev/null 2>&1; then
-    nohup python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
-      python3 "$SCRIPT_DIR/refuseless-anthropic-proxy.py" \
-      --port "$PROXY_PORT" \
-      --upstream "$UPSTREAM_BASE" \
-      --key-file "$KEY_FILE" \
-      --log "$CLAUDE_CONFIG_DIR/dsml-proxy.log" \
-      >"$CLAUDE_CONFIG_DIR/dsml-proxy.out" 2>&1 </dev/null &
-    for _i in {1..50}; do
-      curl -fsS --max-time 1 "$PROXY_URL/health" >/dev/null 2>&1 && break
-      sleep 0.1
-    done
-    curl -fsS --max-time 1 "$PROXY_URL/health" >/dev/null 2>&1 || \
-      die "DSML repair proxy failed to start; see $CLAUDE_CONFIG_DIR/dsml-proxy.out"
-  fi
+  python3 "$SCRIPT_DIR/scripts/ensure-proxy.py" "$PROXY_PORT" "$UPSTREAM_BASE" "$KEY_FILE" "$CLAUDE_CONFIG_DIR" || \
+    die "Could not start or verify the profile proxy."
   export ANTHROPIC_BASE_URL="$PROXY_URL"
 else
   export ANTHROPIC_BASE_URL="$UPSTREAM_BASE"

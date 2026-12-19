@@ -1,6 +1,6 @@
 # Fexor Code harness and Kimi handover
 
-Updated 19 December 2026. The comparison point is `0481a87a81bfe1083e87a601a8d0a17daa7f39a9`. The branch includes the original trial implementation and the follow-up fixes. The Fexor release line remains 2.1.312. The tests establish local behavior only. They do not establish Claude Code 2.1.353 parity, provider cache hits, model quality, cost or latency.
+Snapshot of `daaf0fb9` on 19 December 2026. See [Flash cache behavior](FLASH-CACHE.md) for the subsequent deployment. The comparison point is `0481a87a81bfe1083e87a601a8d0a17daa7f39a9`. The branch includes the original trial implementation and the follow-up fixes. The Fexor release line remains 2.1.312. The tests establish local behavior only. They do not establish Claude Code 2.1.353 parity, provider cache hits, model quality, cost or latency.
 
 ## Operating the harness
 

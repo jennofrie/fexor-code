@@ -14,7 +14,7 @@ run_clean() {
 run_clean bun run trials/executor.mjs
 run_clean python3 trials/proxy_stream_test.py
 run_clean bun run trials/agents-instructions.ts
-for fixture in memory wire skills sdk dirs send; do
+for fixture in memory wire cache skills sdk dirs send; do
   run_clean env NODE_ENV=test bun run "trials/$fixture.ts"
 done
 for mode in unknown abort repeat aggregate throw empty double late fallback; do

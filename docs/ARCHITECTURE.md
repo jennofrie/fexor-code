@@ -122,7 +122,7 @@ V4-Flash, and MiniMax M3 are capped at 16,384. The two DeepSeek profiles send
 `reasoning_effort=max`; MiniMax M3 sends
 `chat_template_kwargs.thinking_mode=adaptive`, its strongest automatic mode.
 
-The launcher (`fexor-launch.sh`) has two profiles, both DeepSeek V4.1 Flash
+The [portable launcher](FLASH-CACHE.md) defaults to Refuseless Fast and shares its profile options with Windows. The legacy launcher (`fexor-launch.sh`) has two profiles, both DeepSeek V4.1 Flash
 with vision. `deepseek` (default) uses `deepseek-flash[1m]`, served by
 V4.1-Flash 1214 since 2026-12-14, with haiku/subagents on `deepseek-flash`,
 effort `max` and 64K output (384K through `DEEPSEEK_MAX_OUTPUT_TOKENS=384000`).

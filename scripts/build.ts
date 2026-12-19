@@ -153,6 +153,7 @@ const features = [...featureSet];
 // binary gets the target as a suffix so the host's ./cli-dev is never replaced.
 const buildTarget = process.env.FEXOR_BUILD_TARGET?.trim() || "bun";
 const targetSuffix = buildTarget === "bun" ? "" : `-${buildTarget}`;
+const exeSuffix = (buildTarget === "bun" ? process.platform === "win32" : buildTarget.includes("windows")) ? ".exe" : "";
 const outfile =
   (compile
     ? dev
@@ -160,10 +161,11 @@ const outfile =
       : "./dist/cli"
     : dev
       ? "./cli-dev"
-      : "./cli") + targetSuffix;
+      : "./cli") + targetSuffix + exeSuffix;
 const buildTime = new Date().toISOString();
 const version = dev ? getDevVersion(pkg.version) : pkg.version;
-const temporaryOutfile = createAtomicOutputPath(outfile);
+// Bun appends .exe to Windows output unless the temporary name already ends with it.
+const temporaryOutfile = createAtomicOutputPath(outfile) + exeSuffix;
 
 const outDir = dirname(outfile);
 if (outDir !== ".") {
