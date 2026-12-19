@@ -3,6 +3,10 @@
 Thanks for your interest. The highest-value contributions right now are
 **reconstructing broken feature flags** and improving provider fidelity.
 
+## Testing harness changes
+
+Run `./trials/check.sh`, `./trials/check-diff.sh` and `./trials/check.sh --suite` from the project root with Bun on PATH. See the [fixture matrix](docs/HARNESS.md) for coverage, the known host-dependent failure and build checks. Keep fixtures synthetic. Add assertions for observed regressions and report the full suite exit status separately.
+
 ## Getting set up
 
 ```bash

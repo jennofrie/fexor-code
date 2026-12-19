@@ -1015,7 +1015,9 @@ export async function* runAgent(params: Parameters<typeof runAgentImpl>[0]) {
     return;
   }
 
-  const release = await acquireAgentSlot();
+  const release = await acquireAgentSlot(
+    params.toolUseContext.abortController.signal
+  );
   try {
     yield* runAgentImpl(params);
   } finally {

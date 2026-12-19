@@ -29,6 +29,7 @@ export const ScrollChromeContext = createContext<{
   setStickyPrompt: () => {}
 });
 type Props = {
+  sidePanel?: ReactNode;
   /** Content that scrolls (messages, tool output) */
   scrollable: ReactNode;
   /** Content pinned to the bottom (spinner, prompt, permissions) */
@@ -272,6 +273,7 @@ export function FullscreenLayout(t0) {
   const {
     scrollable,
     bottom,
+    sidePanel,
     overlay,
     bottomFloat,
     modal,
@@ -432,17 +434,8 @@ export function FullscreenLayout(t0) {
     } else {
       t18 = $[37];
     }
-    let t19;
-    if ($[38] !== t14 || $[39] !== t17 || $[40] !== t18) {
-      t19 = <PromptOverlayProvider>{t14}{t17}{t18}</PromptOverlayProvider>;
-      $[38] = t14;
-      $[39] = t17;
-      $[40] = t18;
-      $[41] = t19;
-    } else {
-      t19 = $[41];
-    }
-    return t19;
+    const content = sidePanel && !modal && !overlay && columns >= 48 ? <Box flexDirection="row" flexGrow={1} overflow="hidden"><Box flexDirection="column" flexGrow={1} overflow="hidden">{t14}</Box>{sidePanel}</Box> : t14;
+    return <PromptOverlayProvider>{content}{t17}{t18}</PromptOverlayProvider>;
   }
   let t8;
   if ($[42] !== bottom || $[43] !== modal || $[44] !== overlay || $[45] !== scrollable) {

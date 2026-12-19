@@ -42,9 +42,17 @@ A clean, buildable fork of Anthropic's [Claude Code](https://docs.anthropic.com/
 
 ---
 
+## Harness updates
+
+Use `bun run build:dev:full` for the launcher's `cli-dev`. Independent reads respect a per-executor limit, writes wait for the read batch, and failed streams are excluded from replay. Session memory advances after a confirmed edit. DeepSeek Flash keeps deferred tool declarations stable across turns. Modern MCP skills load their bodies on demand in builds with `MCP_SKILLS`.
+
+Press **Ctrl+Enter** or **Ctrl+X Ctrl+S** to send a draft behind queued messages. Use **/diff** to inspect changes and attach a patch to the prompt. **/review** remains the model-assisted command.
+
+See [Harness behavior and offline verification](docs/HARNESS.md) for switches, limits, tests and the Kimi handover. The [2.1.309 comparison](docs/UPSTREAM-2.1.309-DELTA.md) is historical.
+
 ## 🆕 2.1.312 integration — 2026-10-29
 
-Fexor now reports **2.1.312**, matching the installed official Claude Code. Token/context harness ports from upstream 2.1.310–2.1.312 are in this tree (dense-text PTL retry, compact-and-continue on extra-usage 1M, empty-summary retry, subagent `autoCompactWindow` min, short prompt for unknown model IDs, MCP elicitation no-repeat, time-based microcompact off by default). Denial-path changes stay out.
+The Fexor version label is **2.1.312**. It identifies this fork’s release line. Token/context harness ports from upstream 2.1.310–2.1.312 are in this tree (dense-text PTL retry, compact-and-continue on extra-usage 1M, empty-summary retry, subagent `autoCompactWindow` min, short prompt for unknown model IDs, MCP elicitation no-repeat, time-based microcompact off by default). Denial-path changes stay out.
 
 Two additional harness-efficiency features ship in this pass:
 
@@ -52,64 +60,6 @@ Two additional harness-efficiency features ship in this pass:
 - **Gateway effort fallback** — a 400/422 rejection of `output_config.effort` or the `effort-2025-11-24` beta retries once without both fields, then latches the model for the rest of the process. This keeps third-party Anthropic-compatible gateways usable when they implement the core Messages API but reject Anthropic-only effort controls.
 
 Launchers: since 2026-12-16 there is one launcher, `fexor-launch.sh`, with two DeepSeek V4.1 Flash vision profiles. See [Launcher](#-launcher).
-
----
-
-## 2.1.309 integration — 2026-10-24
-
-Fexor now reports **2.1.309**. The upstream delta was reconstructed from the installed 2.1.309 binary with REA: 133 plaintext JS source modules (28 MB), 179 releases through 2.1.309, and 6,287 changelog entries. High-value bounded-context and observability changes were ported; denial-path changes were rejected to preserve authorized red-team workflows.
-
-| Area      | Change                                                                                                                | Upstream          | Implementation                                                                         |
-| --------- | --------------------------------------------------------------------------------------------------------------------- | ----------------- | -------------------------------------------------------------------------------------- |
-| Context   | Hook `additionalContext` over 10K spilled to `~/.claude/hook-output/` with a 2K preview                               | 2.1.89            | `src/utils/hooks.ts`, `src/utils/hookContextStorage.ts`                                |
-| MCP       | Per-call `_meta["anthropic/maxResultSizeChars"]`, capped at 500K                                                      | 2.1.91 / 2.1.98   | `src/services/tools/toolExecution.ts`, `src/utils/toolResultStorage.ts`                |
-| Tools     | WebSearch session budget + time-based refill                                                                          | 2.1.212 / 2.1.290 | `src/tools/WebSearchTool/WebSearchTool.ts`                                             |
-| Agents    | Top-level subagent cap, default 20                                                                                    | 2.1.217           | `src/tools/AgentTool/runAgent.ts`, `src/utils/agentConcurrency.ts`                     |
-| Tokens    | Default build enables cached microcompaction, prompt-cache break detection, reactive compaction, and token budgeting  | 2.1.x             | `scripts/build.ts`                                                                     |
-| Launchers | Shared defaults for all Unix/Windows launchers; autonomy addendum on first-party launchers                            | 2.1.309           | `scripts/fexor-launcher-env.inc.sh`, `windows/fexor-launcher-env.ps1`                  |
-| DeepSeek  | 1,048,576 client budget; wire ID `deepseek-flash` (now served by V4.1-Flash 1214)                                     | 2026-10-17        | `fexor-launch.sh`, `windows/launch-deepseek.ps1`                                       |
-| Search    | Native DeepSeek Search backend with ranked snippets/summaries, dedup, cache, retries, and token bounds                | Fexor extension   | `src/tools/WebSearchTool/deepseekSearch.ts`, `WebSearchTool.ts`, `prompt.ts`, `UI.tsx` |
-| Red team  | No `hard_deny`, `classifyAllShell`, `--permission-prompts none`, classifier defaults, or restrictive sandbox defaults | —                 | deliberately excluded                                                                  |
-
-Default flags in `./cli`: `VOICE_MODE`, `CACHED_MICROCOMPACT`, `PROMPT_CACHE_BREAK_DETECTION`, `REACTIVE_COMPACT`, `TOKEN_BUDGET`. `./cli-dev` still compiles all 49 experimental flags.
-
-Full upstream delta: **[docs/UPSTREAM-2.1.309-DELTA.md](docs/UPSTREAM-2.1.309-DELTA.md)** · full changelog archive: **[docs/upstream/CHANGELOG-2.1.89-2.1.310.md](docs/upstream/CHANGELOG-2.1.89-2.1.310.md)** · all 6,313 entries as CSV: **[docs/upstream/changes-2.1.89-2.1.310.csv](docs/upstream/changes-2.1.89-2.1.310.csv)**.
-
-### Complete file manifest
-
-| Group    | File                                              | Change                                                                                      |
-| -------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Source   | `package.json`                                    | Version `2.1.309`                                                                           |
-| Source   | `src/entrypoints/cli.tsx`                         | Dev version `2.1.309-dev`                                                                   |
-| Source   | `scripts/build.ts`                                | Four token-efficiency flags added to default build                                          |
-| Source   | `src/tools/WebSearchTool/WebSearchTool.ts`        | Session budget, DeepSeek fallback, bounded result formatting                                |
-| Source   | `src/tools/WebSearchTool/deepseekSearch.ts`       | New DeepSeek Search API adapter (rank, dedup, cache, retries)                               |
-| Source   | `src/tools/WebSearchTool/prompt.ts`               | Provider-aware search guidance                                                              |
-| Source   | `src/tools/WebSearchTool/UI.tsx`                  | Result count in the search summary                                                          |
-| Source   | `src/utils/hooks.ts`                              | Large hook context spill                                                                    |
-| Source   | `src/utils/hookContextStorage.ts`                 | New 10K/2K hook-output storage helper                                                       |
-| Source   | `src/services/tools/toolExecution.ts`             | MCP `_meta` result-size override                                                            |
-| Source   | `src/utils/toolResultStorage.ts`                  | Per-call result-size threshold                                                              |
-| Source   | `src/tools/AgentTool/runAgent.ts`                 | Top-level subagent semaphore                                                                |
-| Source   | `src/utils/agentConcurrency.ts`                   | New subagent concurrency limiter                                                            |
-| Launcher | `scripts/fexor-launcher-env.inc.sh`               | New shared Unix launch defaults                                                             |
-| Launcher | `windows/fexor-launcher-env.ps1`                  | New shared Windows launch defaults                                                          |
-| Launcher | `fexor-launch.sh`, `launch-*.sh`, `windows/*.ps1` | Shared defaults (the per-provider scripts were replaced by `fexor-launch.sh` on 2026-12-16) |
-| Docs     | `README.md`                                       | This section, version/provider/flag/DeepSeek updates                                        |
-| Docs     | `CHANGELOG.md`                                    | 2.1.309 release and DeepSeek 1017 entries                                                   |
-| Docs     | `FEATURES.md`                                     | Default-flag audit and 2.1.309 note                                                         |
-| Docs     | `CONTEXT.md`                                      | Corrected permission-mode vocabulary                                                        |
-| Docs     | `SECURITY.md`                                     | Launcher autonomy/defaults wording                                                          |
-| Docs     | `CLAUDE.md`                                       | 2.1.309, default flags, launcher defaults                                                   |
-| Docs     | `AGENTS.md`                                       | 2.1.309, default flags, launcher defaults                                                   |
-| Docs     | `GEMINI.md`                                       | 2.1.309, default flags, launcher defaults                                                   |
-| Docs     | `CLAUDE.local.md`                                 | Workspace path and flag count (local-only; git-ignored, not published)                      |
-| Docs     | `AGENTS.local.md`                                 | Workspace path and flag count (local-only; git-ignored, not published)                      |
-| Docs     | `GEMINI.local.md`                                 | Workspace path and flag count (local-only; git-ignored, not published)                      |
-| Docs     | `docs/ARCHITECTURE.md`                            | Default flags, 1,048,576 context path, DeepSeek 1017                                        |
-| Docs     | `docs/UPSTREAM-2.1.309-DELTA.md`                  | New upstream delta report                                                                   |
-| Docs     | `docs/upstream/CHANGELOG-2.1.89-2.1.310.md`       | New upstream changelog archive                                                              |
-| Docs     | `docs/upstream/changes-2.1.89-2.1.310.csv`        | New categorised changelog CSV                                                               |
 
 ---
 
@@ -215,7 +165,7 @@ pie showData
 <tr><td rowspan="8"><b>Wave 1</b></td><td><code>BG_SESSIONS</code></td><td><code>ps</code>/<code>logs</code>/<code>attach</code>/<code>kill</code> background sessions + <code>--bg</code></td></tr>
 <tr><td><code>FORK_SUBAGENT</code></td><td><code>/fork</code> conversation branching</td></tr>
 <tr><td><code>MONITOR_TOOL</code></td><td>watch-a-command Monitor tool + background task</td></tr>
-<tr><td><code>MCP_SKILLS</code></td><td>skills sourced from MCP <code>skill://</code> resources</td></tr>
+<tr><td><code>MCP_SKILLS</code></td><td>lazy verified MCP skill discovery and legacy <code>skill://</code> resources</td></tr>
 <tr><td><code>BUDDY</code></td><td><code>/buddy</code> terminal companion</td></tr>
 <tr><td><code>AUTO_THEME</code></td><td>live light/dark terminal detection (OSC 11)</td></tr>
 <tr><td><code>COMMIT_ATTRIBUTION</code></td><td>commit/PR attribution trailers + hooks</td></tr>

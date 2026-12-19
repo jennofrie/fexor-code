@@ -5,7 +5,6 @@
  */
 
 import { writeFile } from 'fs/promises'
-import memoize from 'lodash-es/memoize.js'
 import { getIsRemoteMode } from '../../bootstrap/state.js'
 import { getSystemPrompt } from '../../constants/prompts.js'
 import { getSystemContext, getUserContext } from '../../context.js'
@@ -18,6 +17,8 @@ import {
 } from '../../tools/FileReadTool/FileReadTool.js'
 import type { Message } from '../../types/message.js'
 import { count } from '../../utils/array.js'
+import { errorMessage, getErrnoCode } from '../../utils/errors.js'
+import { isEnvTruthy } from '../../utils/envUtils.js'
 import {
   createCacheSafeParams,
   createSubagentContext,
@@ -46,7 +47,6 @@ import {
   loadSessionMemoryTemplate,
 } from './prompts.js'
 import {
-  DEFAULT_SESSION_MEMORY_CONFIG,
   getSessionMemoryConfig,
   getToolCallsBetweenUpdates,
   hasMetInitializationThreshold,
@@ -56,40 +56,41 @@ import {
   markExtractionStarted,
   markSessionMemoryInitialized,
   recordExtractionTokenCount,
-  type SessionMemoryConfig,
   setLastSummarizedMessageId,
-  setSessionMemoryConfig,
 } from './sessionMemoryUtils.js'
 
 // ============================================================================
-// Feature Gate and Config (Cached - Non-blocking)
-// ============================================================================
-// These functions return cached values from disk immediately without blocking
-// on GrowthBook initialization. Values may be stale but are updated in background.
-
-import { errorMessage, getErrnoCode } from '../../utils/errors.js'
-import {
-  getDynamicConfig_CACHED_MAY_BE_STALE,
-  getFeatureValue_CACHED_MAY_BE_STALE,
-} from '../analytics/growthbook.js'
-
-/**
- * Check if session memory feature is enabled.
- * Uses cached gate value - returns immediately without blocking.
- */
-function isSessionMemoryGateEnabled(): boolean {
-  return getFeatureValue_CACHED_MAY_BE_STALE('tengu_session_memory', false)
+// Session memory is local. Thresholds come from sessionMemoryUtils defaults.
+export function isSessionMemoryGateEnabled(): boolean {
+  return !isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_SESSION_MEMORY)
 }
 
-/**
- * Get session memory config from cache.
- * Returns immediately without blocking - value may be stale.
- */
-function getSessionMemoryRemoteConfig(): Partial<SessionMemoryConfig> {
-  return getDynamicConfig_CACHED_MAY_BE_STALE<Partial<SessionMemoryConfig>>(
-    'tengu_sm_config',
-    {},
-  )
+// A completed model turn can contain an API error or a rejected Edit.
+// Commit progress only after the requested file's Edit has a successful result.
+export function requireMemoryWrite(messages: Message[], path: string): void {
+  const pending = new Set<string>()
+  let written = false
+  for (const message of messages) {
+    if (message.type !== 'assistant' && message.type !== 'user') continue
+    if (message.type === 'assistant' && message.isApiErrorMessage) {
+      throw new Error('Session memory writer returned an API error')
+    }
+    const content = message.message.content
+    if (!Array.isArray(content)) continue
+    for (const block of content) {
+      if (message.type === 'assistant' && block.type === 'tool_use' &&
+          block.name === FILE_EDIT_TOOL_NAME && block.input &&
+          typeof block.input === 'object' && 'file_path' in block.input &&
+          block.input.file_path === path) {
+        pending.add(block.id)
+      }
+      if (message.type === 'user' && block.type === 'tool_result' && pending.delete(block.tool_use_id)) {
+        if (block.is_error) throw new Error('Session memory edit was not confirmed')
+        written = true
+      }
+    }
+  }
+  if (!written || pending.size) throw new Error('Session memory edit was not confirmed')
 }
 
 // ============================================================================
@@ -170,10 +171,6 @@ export function shouldExtractMemory(messages: Message[]): boolean {
     (hasMetTokenThreshold && !hasToolCallsInLastTurn)
 
   if (shouldExtract) {
-    const lastMessage = messages[messages.length - 1]
-    if (lastMessage?.uuid) {
-      lastMemoryMessageUuid = lastMessage.uuid
-    }
     return true
   }
 
@@ -232,40 +229,6 @@ async function setupSessionMemoryFile(
   return { memoryPath, currentMemory }
 }
 
-/**
- * Initialize session memory config from remote config (lazy initialization).
- * Memoized - only runs once per session, subsequent calls return immediately.
- * Uses cached config values - non-blocking.
- */
-const initSessionMemoryConfigIfNeeded = memoize((): void => {
-  // Load config from cache (non-blocking, may be stale)
-  const remoteConfig = getSessionMemoryRemoteConfig()
-
-  // Only use remote values if they are explicitly set (non-zero positive numbers)
-  // This ensures sensible defaults aren't overridden by zero values
-  const config: SessionMemoryConfig = {
-    minimumMessageTokensToInit:
-      remoteConfig.minimumMessageTokensToInit &&
-      remoteConfig.minimumMessageTokensToInit > 0
-        ? remoteConfig.minimumMessageTokensToInit
-        : DEFAULT_SESSION_MEMORY_CONFIG.minimumMessageTokensToInit,
-    minimumTokensBetweenUpdate:
-      remoteConfig.minimumTokensBetweenUpdate &&
-      remoteConfig.minimumTokensBetweenUpdate > 0
-        ? remoteConfig.minimumTokensBetweenUpdate
-        : DEFAULT_SESSION_MEMORY_CONFIG.minimumTokensBetweenUpdate,
-    toolCallsBetweenUpdates:
-      remoteConfig.toolCallsBetweenUpdates &&
-      remoteConfig.toolCallsBetweenUpdates > 0
-        ? remoteConfig.toolCallsBetweenUpdates
-        : DEFAULT_SESSION_MEMORY_CONFIG.toolCallsBetweenUpdates,
-  }
-  setSessionMemoryConfig(config)
-})
-
-/**
- * Session memory post-sampling hook that extracts and updates session notes
- */
 // Track if we've logged the gate check failure this session (to avoid spam)
 let hasLoggedGateFailure = false
 
@@ -290,69 +253,73 @@ const extractSessionMemory = sequential(async function (
     return
   }
 
-  // Initialize config from remote (lazy, only once)
-  initSessionMemoryConfigIfNeeded()
-
   if (!shouldExtractMemory(messages)) {
     return
   }
 
   markExtractionStarted()
+  try {
+    // Create isolated context for setup to avoid polluting parent's cache
+    const setupContext = createSubagentContext(toolUseContext)
 
-  // Create isolated context for setup to avoid polluting parent's cache
-  const setupContext = createSubagentContext(toolUseContext)
+    // Set up file system and read current state with isolated context
+    const { memoryPath, currentMemory } =
+      await setupSessionMemoryFile(setupContext)
 
-  // Set up file system and read current state with isolated context
-  const { memoryPath, currentMemory } =
-    await setupSessionMemoryFile(setupContext)
+    // Create extraction message
+    const userPrompt = await buildSessionMemoryUpdatePrompt(
+      currentMemory,
+      memoryPath,
+    )
 
-  // Create extraction message
-  const userPrompt = await buildSessionMemoryUpdatePrompt(
-    currentMemory,
-    memoryPath,
-  )
+    // Run session memory extraction using runForkedAgent for prompt caching
+    // runForkedAgent creates an isolated context to prevent mutation of parent state
+    // Pass setupContext.readFileState so the forked agent can edit the memory file
+    const writer = await runForkedAgent({
+      promptMessages: [createUserMessage({ content: userPrompt })],
+      cacheSafeParams: createCacheSafeParams(context),
+      canUseTool: createMemoryFileCanUseTool(memoryPath),
+      querySource: 'session_memory',
+      forkLabel: 'session_memory',
+      overrides: { readFileState: setupContext.readFileState },
+    })
+    toolUseContext.abortController?.signal.throwIfAborted()
+    requireMemoryWrite(writer.messages, memoryPath)
 
-  // Run session memory extraction using runForkedAgent for prompt caching
-  // runForkedAgent creates an isolated context to prevent mutation of parent state
-  // Pass setupContext.readFileState so the forked agent can edit the memory file
-  await runForkedAgent({
-    promptMessages: [createUserMessage({ content: userPrompt })],
-    cacheSafeParams: createCacheSafeParams(context),
-    canUseTool: createMemoryFileCanUseTool(memoryPath),
-    querySource: 'session_memory',
-    forkLabel: 'session_memory',
-    overrides: { readFileState: setupContext.readFileState },
-  })
+    // Log extraction event for tracking frequency
+    // Use the token usage from the last message in the conversation
+    const lastMessage = messages[messages.length - 1]
+    const usage = lastMessage ? getTokenUsage(lastMessage) : undefined
+    const config = getSessionMemoryConfig()
+    logEvent('tengu_session_memory_extraction', {
+      input_tokens: usage?.input_tokens,
+      output_tokens: usage?.output_tokens,
+      cache_read_input_tokens: usage?.cache_read_input_tokens ?? undefined,
+      cache_creation_input_tokens:
+        usage?.cache_creation_input_tokens ?? undefined,
+      config_min_message_tokens_to_init: config.minimumMessageTokensToInit,
+      config_min_tokens_between_update: config.minimumTokensBetweenUpdate,
+      config_tool_calls_between_updates: config.toolCallsBetweenUpdates,
+    })
 
-  // Log extraction event for tracking frequency
-  // Use the token usage from the last message in the conversation
-  const lastMessage = messages[messages.length - 1]
-  const usage = lastMessage ? getTokenUsage(lastMessage) : undefined
-  const config = getSessionMemoryConfig()
-  logEvent('tengu_session_memory_extraction', {
-    input_tokens: usage?.input_tokens,
-    output_tokens: usage?.output_tokens,
-    cache_read_input_tokens: usage?.cache_read_input_tokens ?? undefined,
-    cache_creation_input_tokens:
-      usage?.cache_creation_input_tokens ?? undefined,
-    config_min_message_tokens_to_init: config.minimumMessageTokensToInit,
-    config_min_tokens_between_update: config.minimumTokensBetweenUpdate,
-    config_tool_calls_between_updates: config.toolCallsBetweenUpdates,
-  })
+    // Record the context size at extraction for tracking minimumTokensBetweenUpdate
+    recordExtractionTokenCount(tokenCountWithEstimation(messages))
 
-  // Record the context size at extraction for tracking minimumTokensBetweenUpdate
-  recordExtractionTokenCount(tokenCountWithEstimation(messages))
-
-  // Update lastSummarizedMessageId after successful completion
-  updateLastSummarizedMessageIdIfSafe(messages)
-
-  markExtractionCompleted()
+    // Update cursors only after the memory writer completed successfully.
+    updateLastSummarizedMessageIdIfSafe(messages)
+    const completedThrough = messages[messages.length - 1]
+    if (completedThrough?.uuid) {
+      lastMemoryMessageUuid = completedThrough.uuid
+    }
+  } finally {
+    markExtractionCompleted()
+  }
 })
 
 /**
  * Initialize session memory by registering the post-sampling hook.
  * This is synchronous to avoid race conditions during startup.
- * The gate check and config loading happen lazily when the hook runs.
+ * The local gate is checked on every invocation.
  */
 export function initSessionMemory(): void {
   if (getIsRemoteMode()) return
@@ -388,6 +355,9 @@ export async function manuallyExtractSessionMemory(
   messages: Message[],
   toolUseContext: ToolUseContext,
 ): Promise<ManualExtractionResult> {
+  if (!isSessionMemoryGateEnabled()) {
+    return { success: false, error: 'Session memory is disabled' }
+  }
   if (messages.length === 0) {
     return { success: false, error: 'No messages to summarize' }
   }
@@ -417,7 +387,7 @@ export async function manuallyExtractSessionMemory(
     const systemPrompt = asSystemPrompt(rawSystemPrompt)
 
     // Run session memory extraction using runForkedAgent
-    await runForkedAgent({
+    const writer = await runForkedAgent({
       promptMessages: [createUserMessage({ content: userPrompt })],
       cacheSafeParams: {
         systemPrompt,
@@ -431,6 +401,8 @@ export async function manuallyExtractSessionMemory(
       forkLabel: 'session_memory_manual',
       overrides: { readFileState: setupContext.readFileState },
     })
+    toolUseContext.abortController?.signal.throwIfAborted()
+    requireMemoryWrite(writer.messages, memoryPath)
 
     // Log manual extraction event
     logEvent('tengu_session_memory_manual_extraction', {})
@@ -440,6 +412,7 @@ export async function manuallyExtractSessionMemory(
 
     // Update lastSummarizedMessageId after successful completion
     updateLastSummarizedMessageIdIfSafe(messages)
+    lastMemoryMessageUuid = messages.at(-1)?.uuid
 
     return { success: true, memoryPath }
   } catch (error) {

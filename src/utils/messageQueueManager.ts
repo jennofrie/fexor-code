@@ -545,3 +545,16 @@ export function isSlashCommand(cmd: QueuedCommand): boolean {
     !cmd.skipSlashCommands
   )
 }
+
+/** Mid-turn prompts cannot overtake shell or slash commands awaiting the REPL. */
+export function inlineMainCommands(commands: QueuedCommand[]): QueuedCommand[] {
+  let blocked = false
+  return commands.filter(cmd => {
+    if (cmd.agentId !== undefined) return false
+    if (cmd.mode === 'bash' || isSlashCommand(cmd)) {
+      blocked = true
+      return false
+    }
+    return cmd.mode === 'task-notification' || (!blocked && cmd.mode === 'prompt')
+  })
+}

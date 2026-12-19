@@ -3,7 +3,7 @@
  *
  * 1. Managed memory (eg. /etc/claude-code/CLAUDE.md) - Global instructions for all users
  * 2. User memory (~/.claude/CLAUDE.md) - Private global instructions for all projects
- * 3. Project memory (CLAUDE.md, .claude/CLAUDE.md, and .claude/rules/*.md in project roots) - Instructions checked into the codebase
+ * 3. Project memory (CLAUDE.md, .claude/CLAUDE.md, AGENTS.md as fallback, and .claude/rules/*.md in project roots) - Instructions checked into the codebase
  * 4. Local memory (CLAUDE.local.md in project roots) - Private project-specific instructions
  *
  * Files are loaded in reverse order of priority, i.e. the latest files are highest priority
@@ -13,7 +13,7 @@
  * - User memory is loaded from the user's home directory
  * - Project and Local files are discovered by traversing from the current directory up to root
  * - Files closer to the current directory have higher priority (loaded later)
- * - CLAUDE.md, .claude/CLAUDE.md, and all .md files in .claude/rules/ are checked in each directory for Project memory
+ * - CLAUDE.md and .claude/CLAUDE.md are checked in each directory, with AGENTS.md used only when neither yields instructions; .claude/rules/*.md are also loaded
  *
  * Memory @include directive:
  * - Memory files can include other files using @ notation
@@ -653,6 +653,14 @@ export async function processMemoryFile(
     return []
   }
 
+  let loaded = loadedInstructions.get(processedPaths)
+  if (!loaded) {
+    loaded = new Set()
+    loadedInstructions.set(processedPaths, loaded)
+  }
+  loaded.add(normalizedPath)
+  if (isSymlink) loaded.add(normalizePathForComparison(resolvedPath))
+
   // Add parent information
   if (parent) {
     memoryFile.parent = parent
@@ -787,6 +795,44 @@ export async function processMdRules({
   }
 }
 
+// A traversal records misses as well as reads in processedPaths. Keep a
+// separate record of nonempty instructions, including files loaded via @.
+const loadedInstructions = new WeakMap<Set<string>, Set<string>>()
+
+async function processProjectInstructions(
+  dir: string,
+  processedPaths: Set<string>,
+  includeExternal: boolean,
+): Promise<MemoryFileInfo[]> {
+  const result = await processMemoryFile(
+    join(dir, 'CLAUDE.md'),
+    'Project',
+    processedPaths,
+    includeExternal,
+  )
+  result.push(
+    ...(await processMemoryFile(
+      join(dir, '.claude', 'CLAUDE.md'),
+      'Project',
+      processedPaths,
+      includeExternal,
+    )),
+  )
+  const loaded = loadedInstructions.get(processedPaths)
+  if (!loaded?.has(normalizePathForComparison(join(dir, 'CLAUDE.md'))) &&
+      !loaded?.has(normalizePathForComparison(join(dir, '.claude', 'CLAUDE.md')))) {
+    result.push(
+      ...(await processMemoryFile(
+        join(dir, 'AGENTS.md'),
+        'Project',
+        processedPaths,
+        includeExternal,
+      )),
+    )
+  }
+  return result
+}
+
 export const getMemoryFiles = memoize(
   async (forceIncludeExternal: boolean = false): Promise<MemoryFileInfo[]> => {
     const startTime = Date.now()
@@ -883,24 +929,11 @@ export const getMemoryFiles = memoize(
         pathInWorkingPath(dir, canonicalRoot) &&
         !pathInWorkingPath(dir, gitRoot)
 
-      // Try reading CLAUDE.md (Project) - only if projectSettings is enabled
+      // Claude instructions win; AGENTS.md is the fallback for other-agent repos.
       if (isSettingSourceEnabled('projectSettings') && !skipProject) {
-        const projectPath = join(dir, 'CLAUDE.md')
         result.push(
-          ...(await processMemoryFile(
-            projectPath,
-            'Project',
-            processedPaths,
-            includeExternal,
-          )),
-        )
-
-        // Try reading .claude/CLAUDE.md (Project)
-        const dotClaudePath = join(dir, '.claude', 'CLAUDE.md')
-        result.push(
-          ...(await processMemoryFile(
-            dotClaudePath,
-            'Project',
+          ...(await processProjectInstructions(
+            dir,
             processedPaths,
             includeExternal,
           )),
@@ -940,23 +973,9 @@ export const getMemoryFiles = memoize(
     if (isEnvTruthy(process.env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD)) {
       const additionalDirs = getAdditionalDirectoriesForClaudeMd()
       for (const dir of additionalDirs) {
-        // Try reading CLAUDE.md from the additional directory
-        const projectPath = join(dir, 'CLAUDE.md')
         result.push(
-          ...(await processMemoryFile(
-            projectPath,
-            'Project',
-            processedPaths,
-            includeExternal,
-          )),
-        )
-
-        // Try reading .claude/CLAUDE.md from the additional directory
-        const dotClaudePath = join(dir, '.claude', 'CLAUDE.md')
-        result.push(
-          ...(await processMemoryFile(
-            dotClaudePath,
-            'Project',
+          ...(await processProjectInstructions(
+            dir,
             processedPaths,
             includeExternal,
           )),
@@ -1072,6 +1091,11 @@ export const getMemoryFiles = memoize(
 
     return result
   },
+  (forceIncludeExternal = false) => JSON.stringify([
+    getOriginalCwd(), forceIncludeExternal,
+    isEnvTruthy(process.env.CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD)
+      ? getAdditionalDirectoriesForClaudeMd() : null,
+  ]),
 )
 
 function isInstructionsMemoryType(
@@ -1239,7 +1263,7 @@ export async function getManagedAndUserConditionalRules(
 
 /**
  * Gets memory files for a single nested directory (between CWD and target).
- * Loads CLAUDE.md, unconditional rules, and conditional rules for that directory.
+ * Loads Claude instructions or AGENTS.md fallback, plus rules for that directory.
  *
  * @param dir The directory to process
  * @param targetPath The target file path (for conditional rule matching)
@@ -1253,25 +1277,9 @@ export async function getMemoryFilesForNestedDirectory(
 ): Promise<MemoryFileInfo[]> {
   const result: MemoryFileInfo[] = []
 
-  // Process project memory files (CLAUDE.md and .claude/CLAUDE.md)
   if (isSettingSourceEnabled('projectSettings')) {
-    const projectPath = join(dir, 'CLAUDE.md')
     result.push(
-      ...(await processMemoryFile(
-        projectPath,
-        'Project',
-        processedPaths,
-        false,
-      )),
-    )
-    const dotClaudePath = join(dir, '.claude', 'CLAUDE.md')
-    result.push(
-      ...(await processMemoryFile(
-        dotClaudePath,
-        'Project',
-        processedPaths,
-        false,
-      )),
+      ...(await processProjectInstructions(dir, processedPaths, false)),
     )
   }
 
@@ -1430,13 +1438,13 @@ export async function shouldShowClaudeMdExternalIncludesWarning(): Promise<boole
 }
 
 /**
- * Check if a file path is a memory file (CLAUDE.md, CLAUDE.local.md, or .claude/rules/*.md)
+ * Check if a file path is a memory file (CLAUDE.md, AGENTS.md, CLAUDE.local.md, or .claude/rules/*.md)
  */
 export function isMemoryFilePath(filePath: string): boolean {
   const name = basename(filePath)
 
-  // CLAUDE.md or CLAUDE.local.md anywhere
-  if (name === 'CLAUDE.md' || name === 'CLAUDE.local.md') {
+  // Standard instruction files anywhere
+  if (name === 'CLAUDE.md' || name === 'AGENTS.md' || name === 'CLAUDE.local.md') {
     return true
   }
 

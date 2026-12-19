@@ -402,7 +402,7 @@ export function backgroundAll(getAppState: () => AppState, setAppState: SetAppSt
   // Background all foreground agent tasks
   const foregroundAgentTaskIds = Object.keys(state.tasks).filter(id => {
     const task = state.tasks[id];
-    return isLocalAgentTask(task) && !task.isBackgrounded;
+    return isLocalAgentTask(task) && !task.isBackgrounded && !isMainSessionTask(task);
   });
   for (const taskId of foregroundAgentTaskIds) {
     backgroundAgentTask(taskId, getAppState, setAppState);

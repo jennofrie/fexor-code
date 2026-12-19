@@ -72,6 +72,7 @@ const jobClassifier = feature("TEMPLATES")
   : null;
 /* eslint-enable @typescript-eslint/no-require-imports */
 import {
+  inlineMainCommands,
   remove as removeFromQueue,
   getCommandsByMaxPriority,
   isSlashCommand,
@@ -693,6 +694,7 @@ async function* queryLoop(
               isNonInteractiveSession:
                 toolUseContext.options.isNonInteractiveSession,
               fallbackModel,
+              hasDispatchedTools: () => streamingToolExecutor?.hasDispatchedTools() ?? false,
               onStreamingFallback: () => {
                 streamingFallbackOccured = true;
               },
@@ -855,7 +857,9 @@ async function* queryLoop(
                 (content) => content.type === "tool_use"
               ) as ToolUseBlock[];
               if (msgToolUseBlocks.length > 0) {
-                toolUseBlocks.push(...msgToolUseBlocks);
+                for (const block of msgToolUseBlocks) {
+                  if (!toolUseBlocks.some(t => t.id === block.id)) toolUseBlocks.push(block);
+                }
                 needsFollowUp = true;
               }
 
@@ -916,7 +920,8 @@ async function* queryLoop(
             }
           }
         } catch (innerError) {
-          if (innerError instanceof FallbackTriggeredError && fallbackModel) {
+          if (innerError instanceof FallbackTriggeredError && fallbackModel &&
+              !streamingToolExecutor?.hasDispatchedTools()) {
             // Fallback was triggered - switch model and retry
             currentModel = fallbackModel;
             attemptWithFallback = true;
@@ -1006,7 +1011,13 @@ async function* queryLoop(
       // yield them as synthetic assistant messages. However if it does throw
       // due to a bug, we may end up in a state where we have already emitted
       // a tool_use block but will stop before emitting the tool_result.
-      yield* yieldMissingToolResultBlocks(assistantMessages, errorMessage);
+      if (streamingToolExecutor?.hasDispatchedTools()) {
+        for await (const update of streamingToolExecutor.getRemainingResults()) {
+          if (update.message) yield update.message;
+        }
+      } else {
+        yield* yieldMissingToolResultBlocks(assistantMessages, errorMessage);
+      }
 
       // Surface the real error instead of a misleading "[Request interrupted
       // by user]" — this path is a model/runtime failure, not a user action.
@@ -1588,15 +1599,11 @@ async function* queryLoop(
     const isMainThread =
       querySource.startsWith("repl_main_thread") || querySource === "sdk";
     const currentAgentId = toolUseContext.agentId;
-    const queuedCommandsSnapshot = getCommandsByMaxPriority(
-      sleepRan ? "later" : "next"
-    ).filter((cmd) => {
-      if (isSlashCommand(cmd)) return false;
-      if (isMainThread) return cmd.agentId === undefined;
-      // Subagents only drain task-notifications addressed to them — never
-      // user prompts, even if someone stamps an agentId on one.
-      return cmd.mode === "task-notification" && cmd.agentId === currentAgentId;
-    });
+    const pending = getCommandsByMaxPriority(sleepRan ? "later" : "next");
+    const queuedCommandsSnapshot = isMainThread
+      ? inlineMainCommands(pending)
+      : pending.filter(cmd => !isSlashCommand(cmd) &&
+          cmd.mode === "task-notification" && cmd.agentId === currentAgentId);
 
     for await (const attachment of getAttachmentMessages(
       null,

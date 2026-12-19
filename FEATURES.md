@@ -1,6 +1,6 @@
 # Feature Flags Audit
 
-Audit date: 2026-03-31 — last verified 2026-10-29 for Fexor 2.1.312
+The flag counts below record the October 2026 audit. The [harness guide](docs/HARNESS.md) covers the December update. `MCP_SKILLS` in `build:dev:full` enables metadata discovery and verified lazy loading as well as legacy resource discovery. Streaming tools and session memory use local runtime switches independent of this compile-time flag.
 
 This repository currently references 88 `feature('FLAG')` compile-time flags.
 I re-checked them by bundling the CLI once per flag on top of the current

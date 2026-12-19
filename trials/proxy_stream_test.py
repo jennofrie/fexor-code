@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+import http.client
+import io
+from concurrent.futures import ThreadPoolExecutor
+import importlib.util
+import json
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+MODULE_PATH = Path(__file__).resolve().parents[1] / "refuseless-anthropic-proxy.py"
+SPEC = importlib.util.spec_from_file_location("fexor_proxy", MODULE_PATH)
+assert SPEC and SPEC.loader
+proxy = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(proxy)
+
+
+def event(name, data):
+    return proxy._sse(name, data).splitlines(keepends=True)
+
+
+def messages(*groups):
+    return [line for group in groups for line in group]
+
+
+def decode(chunks):
+    return list(proxy._parse_sse_lines(b"".join(chunks).splitlines(keepends=True)))
+
+
+def tool_group(index=0, name="Read", tool_input=None):
+    tool_input = {"file_path": "/tmp/x"} if tool_input is None else tool_input
+    return messages(
+        event("content_block_start", {
+            "type": "content_block_start", "index": index,
+            "content_block": {"type": "tool_use", "id": "toolu_native", "name": name, "input": {}},
+        }),
+        event("content_block_delta", {
+            "type": "content_block_delta", "index": index,
+            "delta": {"type": "input_json_delta", "partial_json": json.dumps(tool_input)},
+        }),
+        event("content_block_stop", {"type": "content_block_stop", "index": index}),
+    )
+
+
+DSML = '<|DSML| invoke name="Read"><|DSML| parameter name="file_path" string="true">/tmp/x</|DSML| parameter></|DSML| invoke>'
+
+
+def text_group(text, index=0):
+    return messages(
+        event("content_block_start", {
+            "type": "content_block_start", "index": index,
+            "content_block": {"type": "text", "text": ""},
+        }),
+        event("content_block_delta", {
+            "type": "content_block_delta", "index": index,
+            "delta": {"type": "text_delta", "text": text},
+        }),
+        event("content_block_stop", {"type": "content_block_stop", "index": index}),
+    )
+
+
+class FakeResponse:
+    def __init__(self, lines):
+        self.status = 200
+        self.headers = {"content-type": "text/event-stream"}
+        self.lines = lines
+        self.closed = False
+
+    def __iter__(self):
+        return iter(self.lines)
+
+    def close(self):
+        self.closed = True
+
+
+class StreamingRepairTest(unittest.TestCase):
+    def setUp(self):
+        proxy._FLIGHTS.clear()
+        proxy.CONFIG.dedup = True
+        proxy.CONFIG.log_path = None
+
+    def test_native_tool_starts_before_stream_finishes(self):
+        lines = messages(
+            event("message_start", {"type": "message_start", "message": {"id": "msg"}}),
+            tool_group(),
+            event("message_stop", {"type": "message_stop"}),
+        )
+        stream = proxy.transform_anthropic_stream(iter(lines), {"Read"})
+        self.assertEqual(json.loads(next(stream).split(b"data: ", 1)[1])["type"], "message_start")
+        self.assertEqual(json.loads(next(stream).split(b"data: ", 1)[1])["type"], "content_block_start")
+        self.assertFalse(hasattr(stream, "complete"))
+
+    def test_plain_text_is_preserved(self):
+        output = decode(proxy.transform_anthropic_stream(iter(text_group("ordinary prose")), {"Read"}))
+        self.assertEqual(output[1]["data"]["delta"]["text"], "ordinary prose")
+
+    def test_dsml_becomes_tool_and_fixes_stop_reason(self):
+        lines = messages(
+            text_group(DSML),
+            event("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}),
+        )
+        output = decode(proxy.transform_anthropic_stream(iter(lines), {"Read"}))
+        starts = [x["data"]["content_block"] for x in output if x["event"] == "content_block_start"]
+        self.assertEqual([x["type"] for x in starts], ["tool_use"])
+        self.assertEqual(starts[0]["name"], "Read")
+        self.assertEqual(output[-1]["data"]["delta"]["stop_reason"], "tool_use")
+
+    def test_duplicate_is_removed_regardless_of_block_order(self):
+        for groups in ((tool_group(0), text_group(DSML, 1)), (text_group(DSML, 0), tool_group(1))):
+            output = decode(proxy.transform_anthropic_stream(iter(messages(*groups)), {"Read"}))
+            tools = [x for x in output if x["event"] == "content_block_start" and x["data"]["content_block"].get("type") == "tool_use"]
+            self.assertEqual(len(tools), 1)
+            self.assertEqual(tools[0]["data"]["index"], 0)
+
+    def test_identical_resend_reuses_completed_stream(self):
+        lines = messages(event("message_start", {"type": "message_start", "message": {"id": "msg"}}),
+                         event("message_stop", {"type": "message_stop"}))
+        with patch.object(proxy, "_open_upstream", return_value=FakeResponse(lines)) as opened:
+            first = proxy._stream_forward_once("/v1/messages", b'{"stream":true}', {}, {"Read"})
+            expected = b"".join(first[3])
+            self.assertEqual(expected, b"".join(lines))
+            second = proxy._stream_forward_once("/v1/messages", b'{"stream":true}', {}, {"Read"})
+            self.assertEqual(b"".join(second[3]), expected)
+            self.assertEqual(opened.call_count, 1)
+
+
+    def test_incomplete_and_error_streams_cannot_be_replayed(self):
+        start = event("message_start", {"type": "message_start", "message": {}})
+        stop = event("message_stop", {"type": "message_stop"})
+        for tail in [tool_group(), event("error", {"type": "error"}),
+                     tool_group()[:3] + stop, [b"data: {bad}\n", b"\n"] + stop]:
+            proxy._FLIGHTS.clear()
+            with patch.object(proxy, "_open_upstream", side_effect=[
+                    FakeResponse(start + tail), FakeResponse(start + stop)]) as opened:
+                self.assertIn(b"event: error", b"".join(self.request()[3]))
+                self.assertIn(b"event: message_stop", b"".join(self.request()[3]))
+                self.assertEqual(opened.call_count, 2)
+
+    def request(self):
+        return proxy._stream_forward_once("/v1/messages", b'{"stream":true}', {}, {"Read"})
+
+    def test_disconnect_closes_before_and_after_first_chunk(self):
+        for started in [False, True]:
+            response = FakeResponse(event("message_start", {"type": "message_start", "message": {}}))
+            with patch.object(proxy, "_open_upstream", return_value=response):
+                chunks = self.request()[3]
+                flight = next(iter(proxy._FLIGHTS.values()))
+                if started:
+                    next(chunks)
+                chunks.close()
+                self.assertTrue(response.closed)
+                self.assertTrue(flight.done.is_set())
+                self.assertFalse(proxy._FLIGHTS)
+
+    def test_invalid_non_sse_message_is_not_cached(self):
+        for body in (b"null", b"not json", b"{}"):
+            response = FakeResponse([])
+            response.headers = {"content-type": "application/json"}
+            response.read = lambda: body
+            with patch.object(proxy, "_open_upstream", return_value=response):
+                self.assertEqual(self.request()[0], 502)
+                self.assertTrue(response.closed)
+                self.assertFalse(proxy._FLIGHTS)
+
+    def test_bad_native_arguments_are_never_changed_to_empty_input(self):
+        broken = tool_group(1)
+        broken[3:6] = event("content_block_delta", {"index": 1, "delta": {
+            "type": "input_json_delta", "partial_json": "{"}})
+        for prefix in ([], text_group(DSML)):
+            with self.assertRaises(ValueError):
+                list(proxy.transform_anthropic_stream(prefix + broken, {"Read"}))
+
+    def test_stop_reason_independent_of_duplicate_order(self):
+        for groups in [(tool_group(), text_group(DSML, 1)), (text_group(DSML), tool_group(1))]:
+            for reason in ("end_turn", "max_tokens"):
+                lines = messages(*groups, event("message_delta", {"delta": {"stop_reason": reason}}))
+                output = decode(proxy.transform_anthropic_stream(lines, {"Read"}))
+                self.assertEqual(output[-1]["data"]["delta"]["stop_reason"],
+                                 "tool_use" if reason == "end_turn" else reason)
+
+    def test_split_dsml_prose_and_distinct_calls(self):
+        lines = text_group("before " + DSML[:35])
+        lines[6:6] = text_group(DSML[35:] + DSML.replace("/tmp/x", "/tmp/y") + " after")[3:6]
+        output = decode(proxy.transform_anthropic_stream(lines, {"Read"}))
+        self.assertEqual([x["data"]["index"] for x in output if x["event"] == "content_block_start"], [0,1,2])
+        self.assertEqual(output[1]["data"]["delta"]["text"], "before after")
+
+    def test_duplicate_waits_for_owner_and_reuses_result(self):
+        lines = (event("message_start", {"message": {}}) + text_group("reply")
+                 + event("message_stop", {"type": "message_stop"}))
+        with patch.object(proxy, "_open_upstream", return_value=FakeResponse(lines)) as opened:
+            owner = self.request()[3]
+            first = next(owner)
+            flight = next(iter(proxy._FLIGHTS.values()))
+            waiting = threading.Event()
+            wait = flight.done.wait
+
+            def observe_wait(timeout):
+                waiting.set()
+                return wait(2)
+
+            with patch.object(flight.done, "wait", side_effect=observe_wait), ThreadPoolExecutor(1) as pool:
+                follower = pool.submit(self.request)
+                self.assertTrue(waiting.wait(1))
+                self.assertFalse(follower.done())
+                result = first + b"".join(owner)
+                self.assertEqual(result, b"".join(follower.result(timeout=1)[3]))
+                self.assertEqual(opened.call_count, 1)
+
+    def test_errors_before_headers_are_not_cached(self):
+        for exc, status in [(TimeoutError(), 504), (ConnectionResetError(), 502),
+                            (proxy.HTTPError("http://localhost", 429, "busy", {}, io.BytesIO(b"busy")), 429)]:
+            with patch.object(proxy, "_open_upstream", side_effect=exc):
+                self.assertEqual(self.request()[0], status)
+                self.assertFalse(proxy._FLIGHTS)
+
+    def test_json_fallback_preserves_text_and_drops_empty_neighbor(self):
+        response = FakeResponse([])
+        response.headers = {"content-type": "application/json"}
+        response.read = lambda: json.dumps({"content": [
+            {"type": "text", "text": ""}, {"type": "text", "text": "answer"}]}).encode()
+        with patch.object(proxy, "_open_upstream", return_value=response):
+            status, content_type, _, chunks = self.request()
+            self.assertEqual((status, content_type), (200, "text/event-stream"))
+            output = decode(chunks)
+            self.assertEqual([x["data"]["delta"]["text"] for x in output
+                              if x["event"] == "content_block_delta"], ["answer"])
+            self.assertEqual(output[-1]["event"], "message_stop")
+
+    def test_network_reset_wakes_waiters(self):
+        def stream():
+            yield from event("message_start", {"type": "message_start", "message": {}})
+            raise ConnectionResetError()
+        with patch.object(proxy, "_open_upstream", return_value=FakeResponse(stream())):
+            chunks = self.request()[3]
+            flight = next(iter(proxy._FLIGHTS.values()))
+            self.assertIn(b"event: error", b"".join(chunks))
+            self.assertTrue(flight.done.is_set())
+            self.assertEqual(flight.result[0], 502)
+            self.assertFalse(proxy._FLIGHTS)
+
+
+class LoopbackIntegrationTest(unittest.TestCase):
+    def test_proxy_streams_before_upstream_finishes(self):
+        release_tool = threading.Event()
+        upstream_requests = []
+        start = b"".join(event("message_start", {"type": "message_start", "message": {"id": "msg"}}))
+        finish = b"".join(messages(
+            tool_group(),
+            event("message_delta", {"type": "message_delta", "delta": {"stop_reason": "tool_use"}}),
+            event("message_stop", {"type": "message_stop"}),
+        ))
+
+        class Upstream(proxy.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                upstream_requests.append(json.loads(self.rfile.read(int(self.headers.get("content-length", 0)))))
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.send_header("connection", "close")
+                self.end_headers()
+                self.close_connection = True
+                self.wfile.write(start)
+                self.wfile.flush()
+                self.assert_release = release_tool.wait(2)
+                self.wfile.write(finish)
+                self.wfile.flush()
+
+        upstream = proxy.ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+        upstream_thread = threading.Thread(target=upstream.serve_forever, daemon=True)
+        upstream_thread.start()
+        old_upstream = proxy.CONFIG.upstream
+        old_dedup = proxy.CONFIG.dedup
+        old_nudge = proxy.CONFIG.nudge
+        proxy.CONFIG.upstream = f"http://127.0.0.1:{upstream.server_port}"
+        proxy.CONFIG.dedup = False
+        proxy.CONFIG.nudge = False
+        proxy_server = proxy.ThreadingHTTPServer(("127.0.0.1", 0), proxy.Handler)
+        proxy_thread = threading.Thread(target=proxy_server.serve_forever, daemon=True)
+        proxy_thread.start()
+        try:
+            connection = http.client.HTTPConnection("127.0.0.1", proxy_server.server_port, timeout=3)
+            connection.request("POST", "/v1/messages", json.dumps({
+                "stream": True,
+                "tools": [{"name": "Read", "input_schema": {"type": "object"}}],
+            }))
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.read(len(start)), start)
+            self.assertFalse(release_tool.is_set())
+            release_tool.set()
+            remaining = response.read()
+            self.assertIn(b'"type": "tool_use"', remaining)
+            self.assertTrue(upstream_requests[0]["stream"])
+            connection.close()
+        finally:
+            release_tool.set()
+            proxy_server.shutdown()
+            proxy_server.server_close()
+            upstream.shutdown()
+            upstream.server_close()
+            proxy.CONFIG.upstream = old_upstream
+            proxy.CONFIG.dedup = old_dedup
+            proxy.CONFIG.nudge = old_nudge
+
+
+if __name__ == "__main__":
+    unittest.main()

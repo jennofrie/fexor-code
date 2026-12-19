@@ -66,6 +66,8 @@ export const DEFAULT_BINDINGS: KeybindingBlock[] = [
       escape: 'chat:cancel',
       // ctrl+x chord prefix avoids shadowing readline editing keys (ctrl+a/b/e/f/...).
       'ctrl+x ctrl+k': 'chat:killAgents',
+      'ctrl+enter': 'chat:sendNow',
+      'ctrl+x ctrl+s': 'chat:sendNow',
       [MODE_CYCLE_KEY]: 'chat:cycleMode',
       'meta+p': 'chat:modelPicker',
       'meta+o': 'chat:fastMode',
@@ -303,6 +305,9 @@ export const DEFAULT_BINDINGS: KeybindingBlock[] = [
       up: 'diff:previousFile',
       down: 'diff:nextFile',
       enter: 'diff:viewDetails',
+      tab: 'diff:pickSource',
+      pageup: 'diff:pageUp',
+      pagedown: 'diff:pageDown',
       // Note: diff:back is handled by left arrow in detail mode
     },
   },

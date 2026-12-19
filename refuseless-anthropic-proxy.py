@@ -16,11 +16,11 @@ Problem observed:
   stop_reason is "end_turn", so Claude Code/Fexor has no tool_use block to
   execute. It prints the markup as prose and the agent loops.
 
-This proxy sits between Fexor and api.refuseless.com. It calls the upstream
-non-streaming, converts DSML text into proper Anthropic tool_use blocks,
-fixes stop_reason, and (for stream=true requests) synthesizes a valid
-Anthropic SSE stream. It binds to 127.0.0.1 only. It never logs bodies or
-credentials.
+This proxy sits between Fexor and api.refuseless.com. It converts DSML text
+into proper Anthropic tool_use blocks and fixes stop_reason. Streaming requests
+forward native blocks incrementally, buffer text for DSML repair, and retain
+request deduplication. Non-streaming requests return a repaired JSON message.
+It binds to 127.0.0.1 only. It never logs bodies or credentials.
 
 Usage:
   python3 refuseless-anthropic-proxy.py --port 8788 \
@@ -463,6 +463,242 @@ def message_to_sse(msg: dict[str, Any]) -> bytes:
     return bytes(out)
 
 
+def _event_with_index(data: dict[str, Any], index: int) -> dict[str, Any]:
+    return {**data, "index": index}
+
+
+def _block_to_sse(block: dict[str, Any], index: int) -> bytes:
+    out = bytearray()
+    btype = block.get("type")
+    if btype == "text":
+        out += _sse(
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": index,
+                "content_block": {**block, "text": ""},
+            },
+        )
+        text = block.get("text", "")
+        if text:
+            out += _sse(
+                "content_block_delta",
+                {
+                    "type": "content_block_delta",
+                    "index": index,
+                    "delta": {"type": "text_delta", "text": text},
+                },
+            )
+    elif btype == "tool_use":
+        out += _sse(
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": index,
+                "content_block": {**block, "input": {}},
+            },
+        )
+        out += _sse(
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": index,
+                "delta": {
+                    "type": "input_json_delta",
+                    "partial_json": json.dumps(
+                        block.get("input") or {}, ensure_ascii=False
+                    ),
+                },
+            },
+        )
+    else:
+        out += _sse(
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": index,
+                "content_block": block,
+            },
+        )
+    out += _sse("content_block_stop", {"type": "content_block_stop", "index": index})
+    return bytes(out)
+
+
+def _tool_signature(block: dict[str, Any], partial_json: str) -> tuple[str, str] | None:
+    try:
+        tool_input = json.loads(partial_json) if partial_json else block.get("input") or {}
+        return block.get("name", ""), json.dumps(tool_input, sort_keys=True)
+    except (TypeError, json.JSONDecodeError):
+        return None
+
+
+def _parse_sse_lines(lines: Any) -> Any:
+    event = "message"
+    data_lines: list[str] = []
+
+    def finish() -> dict[str, Any] | None:
+        if not data_lines:
+            return None
+        try:
+            return {"event": event, "data": json.loads("\n".join(data_lines))}
+        except json.JSONDecodeError as exc:
+            raise ValueError("invalid SSE JSON") from exc
+
+    for raw in lines:
+        line = raw.decode("utf-8").rstrip("\r\n") if isinstance(raw, bytes) else raw.rstrip("\r\n")
+        if line == "":
+            parsed = finish()
+            if parsed is not None:
+                yield parsed
+            event = "message"
+            data_lines = []
+        elif line.startswith(":"):
+            continue
+        elif line.startswith("event:"):
+            event = line[6:].strip()
+        elif line.startswith("data:"):
+            data_lines.append(line[5:].lstrip())
+    parsed = finish()
+    if parsed is not None:
+        yield parsed
+
+
+def transform_anthropic_stream(lines: Any, tool_names: set[str], *, require_complete: bool = False) -> Any:
+    """Forward native blocks incrementally and repair buffered DSML text blocks."""
+    next_index = 0
+    states: dict[int, dict[str, Any]] = {}
+    native_signatures: set[tuple[str, str]] = set()
+    dsml_signatures: set[tuple[str, str]] = set()
+    emitted_tool = False
+    started = False
+    seen_indices: set[int] = set()
+
+    for item in _parse_sse_lines(lines):
+        event = item["event"]
+        data = item["data"]
+        if not isinstance(data, dict):
+            raise ValueError("invalid SSE envelope")
+        if event == "message":
+            event = data.get("type", event)
+        if event == "error":
+            raise ValueError("upstream stream error")
+        if event == "message_start":
+            if started or not isinstance(data.get("message"), dict):
+                raise ValueError("invalid message start")
+            started = True
+        elif require_complete and not started and event != "ping":
+            raise ValueError("missing message start")
+        if event == "message_stop":
+            if states:
+                raise ValueError("unclosed content block")
+            yield _sse(event, data)
+            return
+        index = data.get("index")
+        if event.startswith("content_block_") and (type(index) is not int or index < 0):
+            raise ValueError("invalid block index")
+        if event == "content_block_start":
+            if index in seen_indices:
+                raise ValueError("duplicate block index")
+            seen_indices.add(index)
+            block = data.get("content_block") or {}
+            btype = block.get("type")
+            if btype == "text":
+                states[index] = {"kind": "text", "block": block, "text": block.get("text", "")}
+                continue
+            if btype == "tool_use" and dsml_signatures:
+                states[index] = {
+                    "kind": "buffered_tool",
+                    "block": block,
+                    "partial_json": "",
+                }
+                continue
+            if btype == "tool_use":
+                emitted_tool = True
+            downstream = next_index
+            next_index += 1
+            states[index] = {
+                "kind": "tool" if btype == "tool_use" else "direct",
+                "index": downstream,
+                "block": block,
+                "partial_json": "",
+            }
+            yield _sse(
+                event,
+                _event_with_index(data, downstream),
+            )
+            continue
+
+        state = states.get(index) if isinstance(index, int) else None
+        if event in ("content_block_delta", "content_block_stop") and state is None:
+            raise ValueError("block not open")
+        if event == "content_block_delta" and state is not None:
+            delta = data.get("delta") or {}
+            if state["kind"] == "text":
+                if delta.get("type") == "text_delta":
+                    state["text"] += delta.get("text", "")
+                continue
+            if state["kind"] in {"tool", "buffered_tool"} and delta.get("type") == "input_json_delta":
+                state["partial_json"] += delta.get("partial_json", "")
+            if state["kind"] == "buffered_tool":
+                continue
+            yield _sse(event, _event_with_index(data, state["index"]))
+            continue
+
+        if event == "content_block_stop" and state is not None:
+            del states[index]
+            if state["kind"] in {"tool", "buffered_tool"}:
+                partial = state["partial_json"]
+                tool_input = json.loads(partial) if partial else state["block"].get("input", {})
+                if not isinstance(tool_input, dict):
+                    raise ValueError("invalid native tool input")
+            if state["kind"] == "text":
+                cleaned, calls = parse_dsml(state["text"], tool_names, CONFIG.log_path)
+                filtered = []
+                for call in calls:
+                    signature = _tool_signature(call, json.dumps(call.get("input") or {}))
+                    if signature is not None and signature in native_signatures | dsml_signatures:
+                        continue
+                    filtered.append(call)
+                    if signature is not None:
+                        dsml_signatures.add(signature)
+                if cleaned:
+                    yield _block_to_sse({**state["block"], "text": cleaned}, next_index)
+                    next_index += 1
+                for call in filtered:
+                    emitted_tool = True
+                    yield _block_to_sse(call, next_index)
+                    next_index += 1
+                continue
+            if state["kind"] == "tool":
+                signature = _tool_signature(state["block"], state["partial_json"])
+                if signature is not None:
+                    native_signatures.add(signature)
+                yield _sse(event, _event_with_index(data, state["index"]))
+                continue
+            if state["kind"] == "buffered_tool":
+                signature = _tool_signature(state["block"], state["partial_json"])
+                if signature is not None and signature in dsml_signatures:
+                    continue
+                emitted_tool = True
+                block = {**state["block"], "input": tool_input}
+                yield _block_to_sse(block, next_index)
+                next_index += 1
+                if signature is not None:
+                    native_signatures.add(signature)
+                continue
+            yield _sse(event, _event_with_index(data, state["index"]))
+            continue
+
+        if event == "message_delta" and emitted_tool and (data.get("delta") or {}).get("stop_reason") in (None, "end_turn"):
+            data = {
+                **data,
+                "delta": {**(data.get("delta") or {}), "stop_reason": "tool_use"},
+            }
+        yield _sse(event, data)
+    if require_complete:
+        raise ValueError("upstream closed without message_stop")
+
+
 class ProxyConfig:
     upstream: str = "https://api.refuseless.com"
     key_file: str | None = None
@@ -504,7 +740,7 @@ def _upstream_url(path: str) -> str:
     return CONFIG.upstream.rstrip("/") + path
 
 
-def _forward(path: str, body: bytes, headers: dict[str, str]) -> Result:
+def _upstream_headers(headers: dict[str, str]) -> dict[str, str]:
     fwd = {
         k: v
         for k, v in headers.items()
@@ -523,9 +759,19 @@ def _forward(path: str, body: bytes, headers: dict[str, str]) -> Result:
         if key:
             fwd["x-api-key"] = key
     fwd.setdefault("content-type", "application/json")
-    req = Request(_upstream_url(path), data=body, headers=fwd, method="POST")
+    return fwd
+
+
+def _open_upstream(path: str, body: bytes, headers: dict[str, str]) -> Any:
+    req = Request(
+        _upstream_url(path), data=body, headers=_upstream_headers(headers), method="POST"
+    )
+    return urlopen(req, timeout=CONFIG.upstream_timeout)
+
+
+def _forward(path: str, body: bytes, headers: dict[str, str]) -> Result:
     try:
-        with urlopen(req, timeout=CONFIG.upstream_timeout) as resp:
+        with _open_upstream(path, body, headers) as resp:
             return resp.status, resp.read(), resp.headers.get("content-type", "application/json"), {}
     except HTTPError as exc:
         hdrs = exc.headers
@@ -610,6 +856,111 @@ def _forward_once(path: str, body: bytes, headers: dict[str, str]) -> Result:
     return result
 
 
+def _stream_failure(exc: Exception) -> Result:
+    if isinstance(exc, HTTPError):
+        hdrs = exc.headers
+        extra = {k: hdrs[k] for k in ("retry-after", "x-should-retry") if hdrs and hdrs.get(k)}
+        if exc.code in NO_RETRY_UPSTREAM_STATUSES:
+            extra["x-should-retry"] = "false"
+        ctype = hdrs.get("content-type", "application/json") if hdrs else "application/json"
+        return exc.code, exc.read(), ctype, extra
+    reason = exc.reason if isinstance(exc, URLError) else exc
+    if isinstance(reason, SAFE_TO_RETRY_ERRORS):
+        return 502, _error_body(f"proxy: upstream unreachable: {reason}"), "application/json", {}
+    status = 504 if isinstance(reason, TimeoutError) else 502
+    return status, _error_body(f"proxy: {exc}"), "application/json", {"x-should-retry": "false"}
+
+
+def _stream_forward_once(
+    path: str, body: bytes, headers: dict[str, str], tool_names: set[str]
+) -> tuple[int, str, dict[str, str], Any]:
+    key = _flight_key(path, body, headers)
+    with _FLIGHTS_LOCK:
+        _prune_flights(time.monotonic())
+        flight = _FLIGHTS.get(key) if CONFIG.dedup else None
+        leader = flight is None
+        if leader:
+            flight = _Flight()
+            if CONFIG.dedup:
+                _FLIGHTS[key] = flight
+    if not leader:
+        assert flight is not None
+        if not flight.done.wait(CONFIG.upstream_timeout + 60) or flight.result is None:
+            return 504, "application/json", {"x-should-retry": "false"}, iter((
+                _error_body("proxy: duplicate stream timed out"),
+            ))
+        status, cached, ctype, extra = flight.result
+        return status, ctype, extra, iter((cached,))
+
+    assert flight is not None
+    resp = None
+
+    def finish(result: Result) -> None:
+        if flight.done.is_set():
+            return
+        try:
+            if resp is not None:
+                resp.close()
+        finally:
+            with _FLIGHTS_LOCK:
+                flight.result = result
+                flight.finished_at = time.monotonic()
+                if result[0] != 200 and _FLIGHTS.get(key) is flight:
+                    del _FLIGHTS[key]
+                flight.done.set()
+
+    failure: Result = (
+        502, _error_body("proxy: incomplete upstream stream"),
+        "application/json", {"x-should-retry": "false"},
+    )
+    try:
+        resp = _open_upstream(path, body, headers)
+        status = resp.status
+        ctype = resp.headers.get("content-type", "application/json")
+        if status == 200 and "text/event-stream" in ctype.lower():
+            # Prime the owner before sending headers. Even a disconnect before
+            # the first byte can now close it and wake all waiting requests.
+            def chunks() -> Any:
+                output = bytearray()
+                result = failure
+                try:
+                    yield b""
+                    for chunk in transform_anthropic_stream(resp, tool_names, require_complete=True):
+                        if CONFIG.dedup:
+                            output.extend(chunk)
+                        yield chunk
+                    result = (200, bytes(output), "text/event-stream", {})
+                except Exception:
+                    finish(failure)
+                    yield _sse("error", json.loads(failure[1]))
+                finally:
+                    finish(result)
+
+            stream = chunks()
+            next(stream)
+            return 200, "text/event-stream", {}, stream
+
+        raw = resp.read()
+        if status == 200:
+            message = json.loads(raw)
+            if (not isinstance(message, dict) or not isinstance(message.get("content"), list)
+                    or not all(isinstance(block, dict) and block.get("type") for block in message["content"])):
+                raise ValueError("invalid non-SSE response")
+            raw = message_to_sse(process_message(message, tool_names, CONFIG.log_path))
+            ctype = "text/event-stream"
+        result = (status, raw, ctype, {})
+    except Exception as exc:
+        result = failure
+        if isinstance(exc, (URLError, OSError, http.client.HTTPException)):
+            try:
+                result = _stream_failure(exc)
+            except (OSError, http.client.HTTPException):
+                pass
+    finish(result)
+    status, raw, ctype, extra = result
+    return status, ctype, extra, iter((raw,))
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -629,6 +980,27 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def _send_stream(
+        self, status: int, chunks: Any, content_type: str, extra: dict[str, str]
+    ) -> None:
+        try:
+            self.send_response(status)
+            self.send_header("content-type", content_type)
+            for name, value in extra.items():
+                self.send_header(name, value)
+            self.send_header("connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            for chunk in chunks:
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            close = getattr(chunks, "close", None)
+            if close:
+                close()
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
@@ -661,7 +1033,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             stream_requested = bool(payload.get("stream"))
             upstream_payload = dict(payload)
-            upstream_payload["stream"] = False
+            upstream_payload["stream"] = stream_requested
             upstream_payload.pop("stream_options", None)
             if CONFIG.nudge:
                 system = upstream_payload.get("system")
@@ -676,10 +1048,16 @@ class Handler(BaseHTTPRequestHandler):
                 for t in (payload.get("tools") or [])
                 if isinstance(t, dict) and t.get("name")
             }
+            upstream_path = parsed.path + (("?" + parsed.query) if parsed.query else "")
+            upstream_body = json.dumps(upstream_payload).encode("utf-8")
+            if stream_requested:
+                status, ctype, extra, chunks = _stream_forward_once(
+                    upstream_path, upstream_body, dict(self.headers), tool_names
+                )
+                self._send_stream(status, chunks, ctype, extra)
+                return
             status, raw, ctype, extra = _forward_once(
-                parsed.path + (("?" + parsed.query) if parsed.query else ""),
-                json.dumps(upstream_payload).encode("utf-8"),
-                dict(self.headers),
+                upstream_path, upstream_body, dict(self.headers)
             )
             if status != 200:
                 self._send(status, raw, ctype, extra)

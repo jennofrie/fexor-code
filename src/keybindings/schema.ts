@@ -80,6 +80,7 @@ export const KEYBINDING_ACTIONS = [
   // Chat input actions
   'chat:cancel',
   'chat:killAgents',
+  'chat:sendNow',
   'chat:cycleMode',
   'chat:modelPicker',
   'chat:fastMode',
@@ -148,6 +149,9 @@ export const KEYBINDING_ACTIONS = [
   'diff:nextSource',
   'diff:back',
   'diff:viewDetails',
+  'diff:pickSource',
+  'diff:pageUp',
+  'diff:pageDown',
   'diff:previousFile',
   'diff:nextFile',
   // Model picker actions (ant-only)

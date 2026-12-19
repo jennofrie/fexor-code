@@ -318,7 +318,7 @@ export async function handlePromptSubmit(
 
     // Interrupt the current turn when all executing tools have
     // interruptBehavior 'cancel' (e.g. SleepTool).
-    if (params.hasInterruptibleToolInProgress) {
+    if (mode !== 'bash' && params.hasInterruptibleToolInProgress) {
       logForDebugging(
         `[interrupt] Aborting current turn: streamMode=${params.streamMode}`,
       )
@@ -445,9 +445,8 @@ async function executeUserInput(params: ExecuteUserInputParams): Promise<void> {
     let nextInput: string | undefined
     let submitNextInput: boolean | undefined
 
-    // Iterate all commands uniformly. First command gets attachments +
-    // ideSelection + pastedContents, rest skip attachments to avoid
-    // duplicating turn-level context (IDE selection, todos, diffs).
+    // Each draft owns its pasted images. Only turn-level context (IDE
+    // selection, todos and diffs) is shared across a batch.
     const commands = queuedCommands ?? []
 
     // Compute the workload tag for this turn. queueProcessor can batch a
@@ -479,7 +478,7 @@ async function executeUserInput(params: ExecuteUserInputParams): Promise<void> {
           mode: cmd.mode,
           setToolJSX,
           context: makeContext(),
-          pastedContents: isFirst ? cmd.pastedContents : undefined,
+          pastedContents: cmd.pastedContents,
           messages,
           setUserInputOnProcessing: isFirst
             ? setUserInputOnProcessing

@@ -9,6 +9,7 @@ import { findToolByName, type Tools, type ToolUseContext } from '../../Tool.js'
 import { BASH_TOOL_NAME } from '../../tools/BashTool/toolName.js'
 import type { AssistantMessage, Message } from '../../types/message.js'
 import { createChildAbortController } from '../../utils/abortController.js'
+import { getMaxToolUseConcurrency } from './toolConcurrency.js'
 import { runToolUse } from './toolExecution.js'
 
 type MessageUpdate = {
@@ -38,6 +39,7 @@ type TrackedTool = {
  * - Results are buffered and emitted in the order tools were received
  */
 export class StreamingToolExecutor {
+  private readonly maxConcurrency = getMaxToolUseConcurrency()
   private tools: TrackedTool[] = []
   private toolUseContext: ToolUseContext
   private hasErrored = false
@@ -47,6 +49,12 @@ export class StreamingToolExecutor {
   // Aborting this does NOT abort the parent — query.ts won't end the turn.
   private siblingAbortController: AbortController
   private discarded = false
+  private dispatched = false
+
+  /** Once a handler starts, a fresh model response could repeat a side effect. */
+  hasDispatchedTools(): boolean {
+    return this.dispatched
+  }
   // Signal to wake up getRemainingResults when progress is available
   private progressAvailableResolve?: () => void
 
@@ -68,12 +76,17 @@ export class StreamingToolExecutor {
    */
   discard(): void {
     this.discarded = true
+    this.progressAvailableResolve?.()
+    for (const tool of this.tools) {
+      if (tool.status !== 'yielded') markToolUseAsComplete(this.toolUseContext, tool.id)
+    }
   }
 
   /**
    * Add a tool to the execution queue. Will start executing immediately if conditions allow.
    */
   addTool(block: ToolUseBlock, assistantMessage: AssistantMessage): void {
+    if (this.discarded || this.tools.some(t => t.id === block.id)) return
     const toolDefinition = findToolByName(this.toolDefinitions, block.name)
     if (!toolDefinition) {
       this.tools.push({
@@ -130,7 +143,9 @@ export class StreamingToolExecutor {
     const executingTools = this.tools.filter(t => t.status === 'executing')
     return (
       executingTools.length === 0 ||
-      (isConcurrencySafe && executingTools.every(t => t.isConcurrencySafe))
+      (isConcurrencySafe &&
+        executingTools.length < this.maxConcurrency &&
+        executingTools.every(t => t.isConcurrencySafe))
     )
   }
 
@@ -139,6 +154,7 @@ export class StreamingToolExecutor {
    */
   private async processQueue(): Promise<void> {
     for (const tool of this.tools) {
+      if (this.discarded) return
       if (tool.status !== 'queued') continue
 
       if (this.canExecuteTool(tool.isConcurrencySafe)) {
@@ -317,6 +333,7 @@ export class StreamingToolExecutor {
         { once: true },
       )
 
+      this.dispatched = true
       const generator = runToolUse(
         tool.block,
         tool.assistantMessage,
@@ -324,16 +341,19 @@ export class StreamingToolExecutor {
         { ...this.toolUseContext, abortController: toolAbortController },
       )
 
-      // Track if this specific tool has produced an error result.
-      // This prevents the tool from receiving a duplicate "sibling error"
-      // message when it is the one that caused the error.
-      let thisToolErrored = false
+      // A trailing hook or late cancellation must not add a second outcome.
+      let terminal = false
 
       for await (const update of generator) {
-        // Check if we were aborted by a sibling tool error or user interruption.
-        // Only add the synthetic error if THIS tool didn't produce the error.
+        const result = update.message.type === 'user' && Array.isArray(update.message.message.content)
+          ? update.message.message.content.find(block =>
+              block.type === 'tool_result' && block.tool_use_id === tool.id,
+            )
+          : undefined
+        if (result && terminal) continue
         const abortReason = this.getAbortReason(tool)
-        if (abortReason && !thisToolErrored) {
+        if (abortReason && !terminal && !result) {
+          terminal = true
           messages.push(
             this.createSyntheticErrorMessage(
               tool.id,
@@ -344,15 +364,8 @@ export class StreamingToolExecutor {
           break
         }
 
-        const isErrorResult =
-          update.message.type === 'user' &&
-          Array.isArray(update.message.message.content) &&
-          update.message.message.content.some(
-            _ => _.type === 'tool_result' && _.is_error === true,
-          )
-
-        if (isErrorResult) {
-          thisToolErrored = true
+        if (result) terminal = true
+        if (result?.type === 'tool_result' && result.is_error) {
           // Only Bash errors cancel siblings. Bash commands often have implicit
           // dependency chains (e.g. mkdir fails → subsequent commands pointless).
           // Read/WebFetch/etc are independent — one failure shouldn't nuke the rest.
@@ -380,6 +393,7 @@ export class StreamingToolExecutor {
           contextModifiers.push(update.contextModifier.modifyContext)
         }
       }
+      if (!terminal) throw new Error('Tool dispatcher returned without a result')
       tool.results = messages
       tool.contextModifiers = contextModifiers
       tool.status = 'completed'
@@ -395,13 +409,20 @@ export class StreamingToolExecutor {
       }
     }
 
-    const promise = collectResults()
-    tool.promise = promise
-
-    // Process more queue when done
-    void promise.finally(() => {
-      void this.processQueue()
-    })
+    // A rejected dispatcher must not leave an executing entry with no terminal result.
+    tool.promise = collectResults().catch(() => {
+      if (!messages.some(m => m.type === 'user' && Array.isArray(m.message.content) &&
+        m.message.content.some(b => b.type === 'tool_result' && b.tool_use_id === tool.id))) {
+        messages.push(createUserMessage({
+          content: [{ type: 'tool_result', tool_use_id: tool.id, is_error: true,
+            content: 'Tool execution failed. Check the current state before retrying.' }],
+          sourceToolAssistantUUID: tool.assistantMessage.uuid,
+        }))
+      }
+      tool.results = messages
+      tool.status = 'completed'
+      this.updateInterruptibleState()
+    }).finally(() => { void this.processQueue() })
   }
 
   /**
@@ -455,7 +476,7 @@ export class StreamingToolExecutor {
       return
     }
 
-    while (this.hasUnfinishedTools()) {
+    while (!this.discarded && this.hasUnfinishedTools()) {
       await this.processQueue()
 
       for (const result of this.getCompletedResults()) {
@@ -493,7 +514,13 @@ export class StreamingToolExecutor {
    * Check if there are any completed results ready to yield
    */
   private hasCompletedResults(): boolean {
-    return this.tools.some(t => t.status === 'completed')
+    // Match the barrier in getCompletedResults. An immediate failure beyond
+    // a running write is not yieldable and must not starve the write's I/O.
+    for (const tool of this.tools) {
+      if (tool.status === 'executing' && !tool.isConcurrencySafe) break
+      if (tool.status === 'completed') return true
+    }
+    return false
   }
 
   /**

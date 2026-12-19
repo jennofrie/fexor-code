@@ -7,6 +7,18 @@ Claude Code snapshot version, currently `2.1.312`).
 
 ## [Unreleased]
 
+### Harness execution and review · 2026-12-19
+
+- Stream tools by default with the same per-executor limit as batch mode. Keep write barriers, reject repeated dispatch IDs and stop automatic fallback after dispatch.
+- Relay native SSE blocks, repair buffered DSML text, close abandoned responses and replay complete successful streams only.
+- Preserve Send Now queue order, pasted images, existing background tasks and editor drafts. Queue non-transferable work. Keep the two keyboard shortcuts.
+- Preserve Flash deferred tool declarations and discovered references across restored history. Omit Anthropic cache markers on recognized DeepSeek endpoints.
+- Cancel queued top-level agent requests and release slots once. Commit session memory cursors after a confirmed edit and retry failed extractions.
+- Discover modern MCP skills by server and URI. Verify lazy bodies and declared supporting resources, refresh changed manifests, and retain legacy discovery.
+- Resolve project instructions per directory, including nested and additional roots. Keep selected diff paths stable across refresh and expose all files through panel paging.
+
+See [the harness guide](docs/HARNESS.md) for configuration, regressions and limits.
+
 ### Changed — Refuseless uses the fast tier (2026-12-16)
 
 - The `refuseless` profile now pins `deepseek-v4.1-flash-abliterated-fast` on every slot instead of the standard `deepseek-v4.1-flash-abliterated`. Refuseless's site lists the fast tier as the 1214 build. Limits are unchanged: vision, 1,048,576 context, 131,072 output, effort high or max (thinking 16000 / 31999). Price per 1M: $0.12 in / $0.45 out / $0.025 cached, up from $0.11 / $0.38 / $0.019.

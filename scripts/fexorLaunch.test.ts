@@ -116,6 +116,14 @@ const SLOTS = [
 ];
 
 describe("fexor-launch.sh deepseek (default)", () => {
+  test("scopes Flash discovery to the default, preserves explicit opt-out", async () => {
+    const normal = await launch();
+    expect(normal.env.FEXOR_FLASH_TOOL_SEARCH).toBe("1");
+    expect(normal.env.CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS).toBe("1");
+    const off = await launch([], { CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS: "1" });
+    expect(off.env.FEXOR_FLASH_TOOL_SEARCH).toBeUndefined();
+  });
+
   test("pins every slot to deepseek-flash at effort max", async () => {
     const run = await launch();
     expect(run.code).toBe(0);

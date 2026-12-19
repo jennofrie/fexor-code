@@ -182,6 +182,7 @@ import { returnValue } from "src/utils/generators.js";
 import { headlessProfilerCheckpoint } from "src/utils/headlessProfiler.js";
 import { isMcpInstructionsDeltaEnabled } from "src/utils/mcpInstructionsDelta.js";
 import { calculateUSDCost } from "src/utils/modelCost.js";
+import { getProviderCapabilities } from "src/utils/providerCapabilities.js";
 import { endQueryProfile, queryCheckpoint } from "src/utils/queryProfiler.js";
 import {
   modelSupportsAdaptiveThinking,
@@ -692,6 +693,7 @@ export type Options = {
   maxOutputTokensOverride?: number;
   fallbackModel?: string;
   onStreamingFallback?: () => void;
+  hasDispatchedTools?: () => boolean;
   querySource: QuerySource;
   agents: AgentDefinition[];
   allowedAgentTypes?: string[];
@@ -1162,18 +1164,20 @@ async function* queryModel(
   let filteredTools: Tools;
 
   if (useToolSearch) {
-    // Dynamic tool loading: Only include deferred tools that have been discovered
-    // via tool_reference blocks in the message history. This eliminates the need
-    // to predeclare all deferred tools upfront and removes limits on tool quantity.
+    // Anthropic needs only discovered deferred tools. DeepSeek instead requires
+    // every deferred tool declared with defer_loading until tool_reference loads it.
     const discoveredToolNames = extractDiscoveredToolNames(messages);
+    const requireDeclarations = getProviderCapabilities(
+      options.model
+    ).requiresDeferredDeclarations;
 
     filteredTools = tools.filter((tool) => {
       // Always include non-deferred tools
       if (!deferredToolNames.has(tool.name)) return true;
       // Always include ToolSearchTool (so it can discover more tools)
       if (toolMatchesName(tool, TOOL_SEARCH_TOOL_NAME)) return true;
-      // Only include deferred tools that have been discovered
-      return discoveredToolNames.has(tool.name);
+      // DeepSeek requires deferred declarations to remain in the top-level catalog.
+      return requireDeclarations || discoveredToolNames.has(tool.name);
     });
   } else {
     filteredTools = tools.filter(
@@ -1184,7 +1188,8 @@ async function* queryModel(
   // Add tool search beta header if enabled - required for defer_loading to be accepted
   // Header differs by provider: 1P/Foundry use advanced-tool-use, Vertex/Bedrock use tool-search-tool
   // For Bedrock, this header must go in extraBodyParams, not the betas array
-  const toolSearchHeader = useToolSearch ? getToolSearchBetaHeader() : null;
+  const toolSearchHeader = useToolSearch && !getProviderCapabilities(options.model).requiresDeferredDeclarations
+    ? getToolSearchBetaHeader() : null;
   if (toolSearchHeader && getAPIProvider() !== "bedrock") {
     if (!betas.includes(toolSearchHeader)) {
       betas.push(toolSearchHeader);
@@ -1382,7 +1387,8 @@ async function* queryModel(
   logAPIPrefix(systemPrompt);
 
   const enablePromptCaching =
-    options.enablePromptCaching ?? getPromptCachingEnabled(options.model);
+    getProviderCapabilities(options.model).anthropicCacheControl &&
+    (options.enablePromptCaching ?? getPromptCachingEnabled(options.model));
   const system = buildSystemPromptBlocks(systemPrompt, enablePromptCaching, {
     skipGlobalCacheForSystemPrompt: needsToolBasedCacheMarker,
     querySource: options.querySource,
@@ -1664,8 +1670,8 @@ async function* queryModel(
     });
 
     const enablePromptCaching =
-      options.enablePromptCaching ??
-      getPromptCachingEnabled(retryContext.model);
+      getProviderCapabilities(retryContext.model).anthropicCacheControl &&
+      (options.enablePromptCaching ?? getPromptCachingEnabled(retryContext.model));
 
     // Fast mode: header is latched session-stable (cache-safe), but
     // `speed='fast'` stays dynamic so cooldown still suppresses the actual
@@ -2601,6 +2607,7 @@ async function* queryModel(
       // starts a tool, then the non-streaming retry produces the same tool_use
       // and runs it again. See inc-4258.
       const disableFallback =
+        options.hasDispatchedTools?.() ||
         isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK) ||
         getFeatureValue_CACHED_MAY_BE_STALE(
           "tengu_disable_streaming_to_non_streaming_fallback",
@@ -2749,7 +2756,7 @@ async function* queryModel(
       errorFromRetry.originalError instanceof APIError &&
       errorFromRetry.originalError.status === 404;
 
-    if (is404StreamCreationError) {
+    if (is404StreamCreationError && !options.hasDispatchedTools?.()) {
       // 404 is thrown at .withResponse() before streamRequestId is assigned,
       // and CannotRetryError means every retry failed — so grab the failed
       // request's ID from the error header instead.

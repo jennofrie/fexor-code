@@ -5,6 +5,7 @@ import {
 import { z } from 'zod/v4'
 import { ensureConnectedClient } from '../../services/mcp/client.js'
 import { buildTool, type ToolDef } from '../../Tool.js'
+import { verifySkillFile } from '../../skills/mcpSkillFiles.js'
 import { lazySchema } from '../../utils/lazySchema.js'
 import {
   getBinaryBlobSavedMessage,
@@ -99,6 +100,8 @@ export const ReadMcpResourceTool = buildTool({
       },
       ReadResourceResultSchema,
     )) as ReadResourceResult
+
+    verifySkillFile(client.client, uri, result.contents)
 
     // Intercept any blob fields: decode, write raw bytes to disk with a
     // mime-derived extension, and replace with a path. Otherwise the base64

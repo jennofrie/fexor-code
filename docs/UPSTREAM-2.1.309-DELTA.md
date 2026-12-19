@@ -1,5 +1,7 @@
 # Fexor Code vs Claude Code 2.1.309 — delta report
 
+> Historical comparison from October 2026. See [the current harness guide](HARNESS.md) for implementation and verification.
+
 Date: 2026-10-24
 Fexor source: `~/Desktop/Github/fexor-code-main`
 Upstream binary: `~/.local/share/claude/versions/2.1.309` (SHA-256 `5eadc0009cdcdbc0d06e58110d7b2baf88ced6088b1c33a60a21217fe410619c`)

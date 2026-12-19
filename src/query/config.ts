@@ -1,5 +1,4 @@
 import { getSessionId } from '../bootstrap/state.js'
-import { checkStatsigFeatureGate_CACHED_MAY_BE_STALE } from '../services/analytics/growthbook.js'
 import type { SessionId } from '../types/ids.js'
 import { isEnvTruthy } from '../utils/envUtils.js'
 
@@ -15,10 +14,9 @@ import { isEnvTruthy } from '../utils/envUtils.js'
 export type QueryConfig = {
   sessionId: SessionId
 
-  // Runtime gates (env/statsig). NOT feature() gates — see above.
+  // Runtime environment gates. NOT feature() gates — see above.
   gates: {
-    // Statsig — CACHED_MAY_BE_STALE already admits staleness, so snapshotting
-    // once per query() call stays within the existing contract.
+    // Local switches are snapshotted once per query.
     streamingToolExecution: boolean
     emitToolUseSummaries: boolean
     isAnt: boolean
@@ -30,8 +28,8 @@ export function buildQueryConfig(): QueryConfig {
   return {
     sessionId: getSessionId(),
     gates: {
-      streamingToolExecution: checkStatsigFeatureGate_CACHED_MAY_BE_STALE(
-        'tengu_streaming_tool_execution2',
+      streamingToolExecution: !isEnvTruthy(
+        process.env.CLAUDE_CODE_DISABLE_STREAMING_TOOL_EXECUTION,
       ),
       emitToolUseSummaries: isEnvTruthy(
         process.env.CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES,

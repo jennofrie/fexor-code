@@ -26,6 +26,12 @@ Registries assembled at bootstrap and consumed by the loop:
 | `tasks.ts` (`getAllTasks`)                 | background task types                                    |
 | `utils/permissions/permissions.ts`         | the permission decision gate                             |
 
+## Runtime coordination
+
+The [harness guide](HARNESS.md) describes the execution loop, provider capabilities, memory commit point and fixture matrix. `query/config.ts` snapshots local switches. Both schedulers read `services/tools/toolConcurrency.ts`. Streaming dispatch signals the request layer once a tool starts, so automatic fallback cannot replay work already in progress.
+
+The interactive `App` supplies diff views via `DiffHost`. The command chooses the injected dialog or toggles panel state. The REPL retains control of the editor, including its stash and input mode. Git polling waits for both statistics and hunk requests to settle before scheduling another refresh.
+
 ## The feature-flag system
 
 `feature('NAME')` is imported from `bun:bundle` — a **compile-time macro**. At
@@ -128,9 +134,11 @@ because this snapshot's native-1M table does not know DeepSeek.
 ### Third-party fidelity
 
 Because DeepSeek/Qwen are classified `firstParty`, they would otherwise receive
-Anthropic-proprietary betas and experimental tool-schema fields. The launchers
-set `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1` (strips betas + `strict`/`defer_loading`/`eager_input_streaming`)
-and `DISABLE_INTERLEAVED_THINKING=1`. Base prompt caching (`cache_control`) is preserved.
+Anthropic-specific fields. The launcher suppresses experimental betas and
+interleaved thinking. Its DeepSeek Flash path permits `defer_loading` and
+`tool_reference` with the full tool catalog unless explicitly disabled. The
+provider adapter omits `cache_control` on recognized DeepSeek endpoints.
+Provider-side cache hits are outside the scope of the offline tests.
 
 `services/api/effortSupport.ts` covers gateways that keep the beta but reject
 effort: a 400/422 for `output_config.effort` or `effort-2025-11-24` triggers one

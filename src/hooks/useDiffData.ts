@@ -28,48 +28,52 @@ export type DiffData = {
 }
 
 /**
- * Hook to fetch current git diff data on demand.
- * Fetches both stats and hunks when component mounts.
+ * Fetches current git diff data on mount and optionally refreshes it.
+ * Overlapping refreshes are coalesced.
  */
-export function useDiffData(): DiffData {
+export function useDiffData(refreshIntervalMs?: number): DiffData {
   const [diffResult, setDiffResult] = useState<GitDiffResult | null>(null)
   const [hunks, setHunks] = useState<Map<string, StructuredPatchHunk[]>>(
     new Map(),
   )
   const [loading, setLoading] = useState(true)
 
-  // Fetch diff data on mount
   useEffect(() => {
     let cancelled = false
+    let inFlight = false
 
     async function loadDiffData() {
+      if (inFlight) return
+      inFlight = true
       try {
         // Fetch both stats and hunks
-        const [statsResult, hunksResult] = await Promise.all([
+        const [stats, patches] = await Promise.allSettled([
           fetchGitDiff(),
           fetchGitDiffHunks(),
         ])
 
         if (!cancelled) {
-          setDiffResult(statsResult)
-          setHunks(hunksResult)
+          if (stats.status === 'fulfilled' && patches.status === 'fulfilled') {
+            setDiffResult(stats.value)
+            setHunks(patches.value)
+          }
           setLoading(false)
         }
-      } catch (_error) {
-        if (!cancelled) {
-          setDiffResult(null)
-          setHunks(new Map())
-          setLoading(false)
-        }
+      } finally {
+        inFlight = false
       }
     }
 
     void loadDiffData()
+    const interval = refreshIntervalMs
+      ? setInterval(() => void loadDiffData(), refreshIntervalMs)
+      : undefined
 
     return () => {
       cancelled = true
+      if (interval) clearInterval(interval)
     }
-  }, [])
+  }, [refreshIntervalMs])
 
   return useMemo(() => {
     if (!diffResult) {

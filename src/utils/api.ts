@@ -77,6 +77,8 @@ type BetaToolWithExtras = BetaTool & {
   eager_input_streaming?: boolean
 }
 
+import { launcherAllowsFlashSearch } from './providerCapabilities.js'
+
 export type CacheScope = 'global' | 'org'
 export type SystemPromptBlock = {
   text: string
@@ -316,6 +318,8 @@ export async function toolToAPISchema(
       'input_schema',
       'cache_control',
     ])
+    const allowDeferred = !!options.model && launcherAllowsFlashSearch(options.model)
+    if (allowDeferred) allowed.add('defer_loading')
     const stripped = Object.keys(schema).filter(k => !allowed.has(k))
     if (stripped.length > 0) {
       logStripOnce(stripped)
@@ -324,6 +328,7 @@ export async function toolToAPISchema(
         description: schema.description,
         input_schema: schema.input_schema,
         ...(schema.cache_control && { cache_control: schema.cache_control }),
+        ...(allowDeferred && schema.defer_loading && { defer_loading: true }),
       }
     }
   }

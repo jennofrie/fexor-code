@@ -1,6 +1,3 @@
-// Upstream 2.1.217: cap concurrently-running subagents so one message cannot
-// fan out unbounded agents. The cap is enforced for top-level agents only;
-// nested agents bypass it to avoid parent/child slot deadlocks.
 export const DEFAULT_MAX_CONCURRENT_SUBAGENTS = 20;
 
 function getMaxConcurrentSubagents(): number {
@@ -10,30 +7,64 @@ function getMaxConcurrentSubagents(): number {
     : DEFAULT_MAX_CONCURRENT_SUBAGENTS;
 }
 
-let activeAgents = 0;
-const waiters: Array<() => void> = [];
+type Waiter = {
+  resolve: (release: () => void) => void;
+  reject: (reason: unknown) => void;
+  signal?: AbortSignal;
+  onAbort?: () => void;
+};
 
-function releaseAgentSlot(): void {
-  const next = waiters.shift();
-  if (next) {
-    // Transfer the slot without decrementing so the waiter resumes exactly
-    // once and the active count stays accurate.
-    next();
-    return;
-  }
-  activeAgents = Math.max(0, activeAgents - 1);
+let activeAgents = 0;
+const waiters: Waiter[] = [];
+
+function newRelease(): () => void {
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeAgents = Math.max(0, activeAgents - 1);
+    drainWaiters();
+  };
 }
 
-/**
- * Acquire a subagent slot. Resolves with an idempotent release function.
- */
-export function acquireAgentSlot(): Promise<() => void> {
-  if (activeAgents < getMaxConcurrentSubagents()) {
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new Error("Agent slot acquisition aborted");
+}
+
+function drainWaiters(): void {
+  const limit = getMaxConcurrentSubagents();
+  while (activeAgents < limit && waiters.length > 0) {
+    const waiter = waiters.shift()!;
+    if (waiter.signal?.aborted) {
+      waiter.onAbort?.();
+      continue;
+    }
+    if (waiter.signal && waiter.onAbort) {
+      waiter.signal.removeEventListener("abort", waiter.onAbort);
+    }
     activeAgents += 1;
-    return Promise.resolve(releaseAgentSlot);
+    waiter.resolve(newRelease());
+  }
+}
+
+/** Acquire a top-level subagent slot. The returned release is idempotent. */
+export function acquireAgentSlot(signal?: AbortSignal): Promise<() => void> {
+  if (signal?.aborted) return Promise.reject(abortReason(signal));
+  if (activeAgents < getMaxConcurrentSubagents() && waiters.length === 0) {
+    activeAgents += 1;
+    return Promise.resolve(newRelease());
   }
 
-  return new Promise((resolve) => {
-    waiters.push(() => resolve(releaseAgentSlot));
+  return new Promise((resolve, reject) => {
+    const waiter: Waiter = { resolve, reject, signal };
+    if (signal) {
+      waiter.onAbort = () => {
+        const index = waiters.indexOf(waiter);
+        if (index !== -1) waiters.splice(index, 1);
+        reject(abortReason(signal));
+      };
+      signal.addEventListener("abort", waiter.onAbort, { once: true });
+    }
+    waiters.push(waiter);
   });
 }

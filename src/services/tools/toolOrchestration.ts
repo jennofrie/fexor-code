@@ -4,12 +4,7 @@ import { findToolByName, type ToolUseContext } from '../../Tool.js'
 import type { AssistantMessage, Message } from '../../types/message.js'
 import { all } from '../../utils/generators.js'
 import { type MessageUpdateLazy, runToolUse } from './toolExecution.js'
-
-function getMaxToolUseConcurrency(): number {
-  return (
-    parseInt(process.env.CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY || '', 10) || 10
-  )
-}
+import { getMaxToolUseConcurrency } from './toolConcurrency.js'
 
 export type MessageUpdate = {
   message?: Message
@@ -22,6 +17,12 @@ export async function* runTools(
   canUseTool: CanUseToolFn,
   toolUseContext: ToolUseContext,
 ): AsyncGenerator<MessageUpdate, void> {
+  const seen = new Set<string>()
+  toolUseMessages = toolUseMessages.filter(block => {
+    if (seen.has(block.id)) return false
+    seen.add(block.id)
+    return true
+  })
   let currentContext = toolUseContext
   for (const { isConcurrencySafe, blocks } of partitionToolCalls(
     toolUseMessages,

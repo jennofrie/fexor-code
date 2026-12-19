@@ -10,7 +10,7 @@ import { type AnalyticsMetadata_I_VERIFIED_THIS_IS_NOT_CODE_OR_FILEPATHS, logEve
 import { type AppState, useAppState, useAppStateStore, useSetAppState } from 'src/state/AppState.js';
 import type { FooterItem } from 'src/state/AppStateStore.js';
 import { getCwd } from 'src/utils/cwd.js';
-import { isQueuedCommandEditable, popAllEditable } from 'src/utils/messageQueueManager.js';
+import { getCommandQueue, isQueuedCommandEditable, popAllEditable } from 'src/utils/messageQueueManager.js';
 import stripAnsi from 'strip-ansi';
 import { companionReservedColumns } from '../../buddy/CompanionSprite.js';
 import { findBuddyTriggerPositions, useBuddyNotification } from '../../buddy/useBuddyNotification.js';
@@ -169,6 +169,7 @@ type Props = {
     fromKeybinding?: boolean;
   }) => Promise<void>;
   onAgentSubmit?: (input: string, task: InProcessTeammateTaskState | LocalAgentTaskState, helpers: PromptInputHelpers) => Promise<void>;
+  onSendNow?: (hasQueuedShellCommand: boolean) => void;
   isSearchingHistory: boolean;
   setIsSearchingHistory: (isSearching: boolean) => void;
   onDismissSideQuestion?: () => void;
@@ -224,6 +225,7 @@ function PromptInput({
   getToolUseContext,
   onSubmit: onSubmitProp,
   onAgentSubmit,
+  onSendNow,
   isSearchingHistory,
   setIsSearchingHistory,
   onDismissSideQuestion,
@@ -1103,6 +1105,24 @@ function PromptInput({
       resetHistory
     });
   }, [promptSuggestionState, speculation, speculationSessionTimeSavedMs, teamContext, store, footerItems, suggestionsState.suggestions, onSubmitProp, onAgentSubmit, clearBuffer, resetHistory, logOutcomeAtSubmission, setAppState, markAccepted, pastedContents, removeNotification]);
+  const sendingNow = useRef(false);
+  const handleSendNow = useCallback(async () => {
+    if (sendingNow.current) return;
+    sendingNow.current = true;
+    try {
+      const leader = getActiveAgentForInput(store.getState()).type === 'leader';
+      if (input.trim()) await onSubmit(input, true);
+      if (!leader || !isLoading || mode === 'bash' ||
+          getActiveAgentForInput(store.getState()).type !== 'leader') return;
+      // Submission can await hooks. Use the live queue, never a render snapshot.
+      const queue = getCommandQueue().filter(c => c.agentId === undefined);
+      if (queue.some(c => c.mode === 'prompt' || c.mode === 'bash')) {
+        onSendNow?.(queue.some(c => c.mode === 'bash'));
+      }
+    } finally {
+      sendingNow.current = false;
+    }
+  }, [input, isLoading, mode, onSendNow, onSubmit, store]);
   const {
     suggestions,
     selectedSuggestion,
@@ -1662,11 +1682,12 @@ function PromptInput({
     'chat:newline': handleNewline,
     'chat:externalEditor': handleExternalEditor,
     'chat:stash': handleStash,
+    'chat:sendNow': handleSendNow,
     'chat:modelPicker': handleModelPicker,
     'chat:thinkingToggle': handleThinkingToggle,
     'chat:cycleMode': handleCycleMode,
     'chat:imagePaste': handleImagePaste
-  }), [handleUndo, handleNewline, handleExternalEditor, handleStash, handleModelPicker, handleThinkingToggle, handleCycleMode, handleImagePaste]);
+  }), [handleUndo, handleNewline, handleExternalEditor, handleStash, handleSendNow, handleModelPicker, handleThinkingToggle, handleCycleMode, handleImagePaste]);
   useKeybindings(chatHandlers, {
     context: 'Chat',
     isActive: !isModalOverlayActive

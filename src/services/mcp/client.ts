@@ -999,6 +999,9 @@ export const connectToServer = memoize(
         {
           capabilities: {
             roots: {},
+            ...(feature('MCP_SKILLS')
+              ? { extensions: { 'io.modelcontextprotocol/skills': {} } }
+              : {}),
             // Empty object declares the capability. Sending {form:{},url:{}}
             // breaks Java MCP SDK servers (Spring AI) whose Elicitation class
             // has zero fields and fails on unknown properties.

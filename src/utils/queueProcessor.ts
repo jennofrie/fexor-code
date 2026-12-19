@@ -37,8 +37,8 @@ function isSlashCommand(cmd: QueuedCommand): boolean {
  * one at a time so each goes through the executeInput path individually.
  * Bash commands need individual processing to preserve per-command error
  * isolation, exit codes, and progress UI. Other non-slash commands are
- * batched: all items **with the same mode** as the highest-priority item
- * are drained at once and passed as a single array to executeInput — each
+ * batched within one priority until the first change of mode or slash
+ * command. They are passed as a single array to executeInput — each
  * becomes its own user message with its own UUID. Different modes
  * (e.g. prompt vs task-notification) are never mixed because they are
  * treated differently downstream.
@@ -73,11 +73,18 @@ export function processQueueIfReady({
     return { processed: true }
   }
 
-  // Drain all non-slash-command items with the same mode at once.
-  const targetMode = next.mode
-  const commands = dequeueAllMatching(
-    cmd => isMainThread(cmd) && !isSlashCommand(cmd) && cmd.mode === targetMode,
-  )
+  // A later prompt may depend on a queued shell command or local slash command.
+  // Never batch across that boundary, even when both prompts share a mode.
+  let stopped = false
+  const commands = dequeueAllMatching(cmd => {
+    if (stopped || !isMainThread(cmd) ||
+        (cmd.priority ?? 'next') !== (next.priority ?? 'next')) return false
+    if (isSlashCommand(cmd) || cmd.mode !== next.mode) {
+      stopped = true
+      return false
+    }
+    return true
+  })
   if (commands.length === 0) {
     return { processed: false }
   }
