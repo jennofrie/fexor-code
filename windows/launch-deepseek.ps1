@@ -135,9 +135,9 @@ if (!$official) {
 $env:CLAUDE_CODE_EFFORT_LEVEL = $defaultEffort
 $env:ANTHROPIC_BASE_URL = $upstream
 if ($useProxy) {
-    & python (Join-Path $root "scripts\ensure-proxy.py") "$port" $upstream $keyFile $env:CLAUDE_CONFIG_DIR
+    $selectedPort = & python (Join-Path $root "scripts\ensure-proxy.py") "$port" $upstream $keyFile $env:CLAUDE_CONFIG_DIR --select-port
     if ($LASTEXITCODE -ne 0) { throw "Failed to verify the local $profileName proxy." }
-    $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:$port"
+    $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:$([int]$selectedPort)"
 }
 if (!$env:CLAUDE_CODE_ATTRIBUTION_HEADER) { $env:CLAUDE_CODE_ATTRIBUTION_HEADER = "0" }
 $selectedMain = $DEEPSEEK_FLASH_MAIN

@@ -240,11 +240,10 @@ mkdir -p "$CLAUDE_CONFIG_DIR"
 # The models sometimes return a DSML tool call as plain text. The proxy
 # repairs it into a real tool_use block. *_USE_PROXY=0 talks to the upstream.
 if [[ "$USE_PROXY" == "1" ]]; then
-  PROXY_URL="http://127.0.0.1:${PROXY_PORT}"
   [[ -f "$SCRIPT_DIR/refuseless-anthropic-proxy.py" ]] || die "$SCRIPT_DIR/refuseless-anthropic-proxy.py is missing."
-  python3 "$SCRIPT_DIR/scripts/ensure-proxy.py" "$PROXY_PORT" "$UPSTREAM_BASE" "$KEY_FILE" "$CLAUDE_CONFIG_DIR" || \
+  PROXY_PORT=$(python3 "$SCRIPT_DIR/scripts/ensure-proxy.py" "$PROXY_PORT" "$UPSTREAM_BASE" "$KEY_FILE" "$CLAUDE_CONFIG_DIR" --select-port) || \
     die "Could not start or verify the profile proxy."
-  export ANTHROPIC_BASE_URL="$PROXY_URL"
+  export ANTHROPIC_BASE_URL="http://127.0.0.1:$PROXY_PORT"
 else
   export ANTHROPIC_BASE_URL="$UPSTREAM_BASE"
 fi

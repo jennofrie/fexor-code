@@ -8,6 +8,10 @@ import sys
 import time
 
 
+class OlderProxy(SystemExit):
+    """Matching provider and protocol, but an incompatible response parser."""
+
+
 def ready(port: int, upstream: str) -> bool:
     # Windows can take about two seconds to report WSAECONNREFUSED for
     # an unused port. A one-second timeout incorrectly rejects a cold launch.
@@ -21,7 +25,7 @@ def ready(port: int, upstream: str) -> bool:
                 and status.get("dedup") and status.get("upstream") == upstream.rstrip("/")):
             raise SystemExit(f"Port {port} has a different proxy. Choose another profile port.")
         if status.get("dsml_repair_version", 0) != 2 or not status.get("request_reference"):
-            raise SystemExit(f"Older proxy on port {port}. Restart it after active requests finish or choose a free profile port.")
+            raise OlderProxy(f"Older proxy on port {port}. Restart it after active requests finish or choose a free profile port.")
         return True
     except ConnectionRefusedError:
         return False
@@ -31,8 +35,7 @@ def ready(port: int, upstream: str) -> bool:
         local.close()
 
 
-def main() -> None:
-    port, upstream, key_path, config = sys.argv[1:]
+def ensure(port: str, upstream: str, key_path: str, config: str) -> None:
     if ready(int(port), upstream):
         return
     script = Path(__file__).resolve().parents[1] / "refuseless-anthropic-proxy.py"
@@ -59,6 +62,24 @@ def main() -> None:
         if child.poll() is not None:
             break
     raise SystemExit(f"Proxy did not start on port {port}.")
+
+
+def main() -> None:
+    port, upstream, key_path, config, *options = sys.argv[1:]
+    select = options == ["--select-port"]
+    try:
+        ensure(port, upstream, key_path, config)
+    except OlderProxy:
+        # Keep the same alternate across launches, so concurrent clients share
+        # one replay window. Never redirect a custom port or another service.
+        alternate = {"18788": "18790", "18789": "18791"}.get(port)
+        if not select or not alternate or os.environ.get("REFUSELESS_PROXY_PORT" if port == "18788" else "DEEPSEEK_PROXY_PORT"):
+            raise
+        ensure(alternate, upstream, key_path, config)
+        print(f"Older Fexor proxy on {port} left running. Using {alternate} with a separate replay cache.", file=sys.stderr)
+        port = alternate
+    if select:
+        print(int(port))
 
 
 if __name__ == "__main__":

@@ -213,6 +213,29 @@ class StreamingRepairTest(unittest.TestCase):
             response.read.return_value = json.dumps(dict(status, dsml_repair_version=2)).encode()
             self.assertTrue(ensure.ready(18788, status["upstream"]))
 
+    def test_only_verified_legacy_default_can_select_alternate(self):
+        spec = importlib.util.spec_from_file_location("ensure", MODULE_PATH.parent / "scripts/ensure-proxy.py")
+        ensure = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ensure)
+        for port, alternate, key in (("18788", "18790", "REFUSELESS_PROXY_PORT"),
+                                     ("18789", "18791", "DEEPSEEK_PROXY_PORT")):
+            args = ["ensure", port, "http://localhost", "unused", "unused", "--select-port"]
+            with patch.object(ensure.sys, "argv", args), patch.dict(ensure.os.environ, {}, clear=True):
+                with patch.object(ensure, "ensure", side_effect=[ensure.OlderProxy(), None]) as start, \
+                        patch.object(ensure.sys, "stdout", io.StringIO()) as out:
+                    ensure.main()
+                    self.assertEqual([item.args[0] for item in start.call_args_list], [port, alternate])
+                    self.assertEqual(out.getvalue().strip(), alternate)
+                with patch.object(ensure, "ensure", side_effect=SystemExit("different proxy")) as start:
+                    with self.assertRaisesRegex(SystemExit, "different proxy"):
+                        ensure.main()
+                    self.assertEqual(start.call_count, 1)
+                ensure.os.environ[key] = port
+                with patch.object(ensure, "ensure", side_effect=ensure.OlderProxy()) as start:
+                    with self.assertRaises(ensure.OlderProxy):
+                        ensure.main()
+                    self.assertEqual(start.call_count, 1)
+
     def test_native_tool_starts_before_stream_finishes(self):
         lines = messages(
             event("message_start", {"type": "message_start", "message": {"id": "msg"}}),
