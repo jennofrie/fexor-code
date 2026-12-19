@@ -20,8 +20,8 @@ def ready(port: int, upstream: str) -> bool:
                 and status.get("fexor_protocol") == 2 and status.get("ok")
                 and status.get("dedup") and status.get("upstream") == upstream.rstrip("/")):
             raise SystemExit(f"Port {port} has a different proxy. Choose another profile port.")
-        if not status.get("request_reference"):
-            print("Older proxy in use. Request references and early EOF recovery require a fresh proxy after active sessions finish.", file=sys.stderr)
+        if status.get("dsml_repair_version", 0) != 2 or not status.get("request_reference"):
+            raise SystemExit(f"Older proxy on port {port}. Restart it after active requests finish or choose a free profile port.")
         return True
     except ConnectionRefusedError:
         return False

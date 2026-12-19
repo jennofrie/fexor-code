@@ -85,6 +85,134 @@ class StreamingRepairTest(unittest.TestCase):
         proxy.CONFIG.dedup = True
         proxy.CONFIG.log_path = None
 
+    def test_orphan_tail_every_split_and_native_neighbor(self):
+        prose = "Let me check the report."
+        text = prose + "</｜DSML｜ parameter>   \n  </｜DSML｜ invoke>  \n  </｜DSML｜ calls>"
+        for split in range(1, len(text)):
+            blocks = [dict(type="text", text=t) for t in (text[:split], text[split:])]
+            repair = proxy.Repair()
+            msg = proxy.process_message(dict(content=blocks, stop_reason="tool_use"),
+                                        {"Read"}, None, repair=repair)
+            self.assertTrue(repair.incomplete)
+            self.assertEqual(msg, dict(content=[dict(type="text", text=prose)], stop_reason="end_turn"))
+            stream = messages(text_group(text[:split]), text_group(text[split:], 1), tool_group(2),
+                              event("message_delta", {"delta": {"stop_reason": "end_turn"}}))
+            out = decode(proxy.transform_anthropic_stream(stream, {"Read"}))
+            self.assertEqual(out[1]["data"]["delta"]["text"], prose)
+            self.assertEqual(out[3]["data"]["content_block"]["id"], "toolu_native")
+            self.assertEqual(out[-1]["data"]["delta"]["stop_reason"], "tool_use")
+
+    def test_complete_envelope_every_split(self):
+        for pipe in ("|", "｜"):
+            text = ("<|DSML| tool_calls>" + DSML + "</|DSML| tool_calls>").replace("|", pipe)
+            for split in range(1, len(text)):
+                stream = messages(text_group(text[:split]), text_group(text[split:], 1))
+                repair = proxy.Repair()
+                out = decode(proxy.transform_anthropic_stream(stream, {"Read"}, repair=repair))
+                self.assertFalse(repair.incomplete)
+                self.assertEqual([x["data"]["index"] for x in out], [0, 0, 0])
+                self.assertEqual(out[0]["data"]["content_block"]["name"], "Read")
+                self.assertEqual(json.loads(out[1]["data"]["delta"]["partial_json"]), {"file_path": "/tmp/x"})
+
+    def test_examples_do_not_turn_into_calls(self):
+        for literal in ("`%s`", "```xml\n%s\n```", "~~~\n%s\n~~~", '"%s"', "‘%s’", "> %s"):
+            text = literal % DSML
+            self.assertEqual(proxy.parse_dsml(text, {"Read"}), (text, []))
+            prose, calls = proxy.parse_dsml(text + "\n" + DSML, {"Read"})
+            self.assertEqual((prose, len(calls)), (text, 1))
+        self.assertEqual(proxy.parse_dsml("```xml\n"+DSML), ("```xml\n"+DSML, []))
+        self.assertEqual(proxy.parse_dsml("`</｜DSML｜ calls>`"), ("`</｜DSML｜ calls>`", []))
+
+    def test_no_argument_or_name_inference(self):
+        tools = proxy.ToolCatalog([{"name":"Read", "input_schema":{"required":["file_path"]}}])
+        param = DSML[DSML.index("<|DSML| parameter"):DSML.index("</|DSML| invoke")]
+        for bad in (param, DSML[:-1], "<|DSML| calls>" + DSML, DSML.replace("Read", "Other"), DSML.replace(param, ""),
+                    DSML.replace("true", "false"), DSML.replace(param, param * 2),
+                    DSML.replace("</|DSML| parameter>", ""), DSML[:DSML.index("/tmp")] + "private"):
+            repair = proxy.Repair()
+            self.assertEqual(proxy.parse_dsml("Ready. " + bad, tools, repair=repair), ("Ready.", []))
+            self.assertTrue(repair.incomplete)
+        self.assertEqual(proxy.parse_dsml(DSML, set())[1], [])
+        self.assertEqual(len(proxy.parse_dsml(DSML, tools)[1]), 1)
+
+    def test_native_survives_incomplete_json_and_max_tokens(self):
+        native = dict(type="tool_use", name="Read", id="native", input=dict(file_path="/tmp/x"))
+        for blocks in ([native, dict(type="text", text=DSML[:-2])],
+                       [dict(type="text", text=DSML + DSML), native]):
+            msg = proxy.process_message(dict(content=blocks, stop_reason="max_tokens"), {"Read"}, None)
+            self.assertEqual(msg, dict(content=[native], stop_reason="max_tokens"))
+
+    def test_malformed_no_replay_all_transports_and_counters(self):
+        for kind in ("sse", "json", "json_to_sse"):
+            proxy._FLIGHTS.clear()
+            before = proxy._COUNTS.copy()
+            def response(text):
+                if kind == "sse":
+                    return FakeResponse(messages(event("message_start", {"message": {}}),
+                        text_group(text), event("message_delta", {"delta": {"stop_reason": "end_turn"}}),
+                        event("message_stop", {})))
+                raw = json.dumps(dict(content=[dict(type="text", text=text)], stop_reason="end_turn")).encode()
+                if kind == "json":
+                    return 200, raw, "application/json", {}
+                resp = FakeResponse([])
+                resp.headers["content-type"] = "application/json"
+                resp.read = lambda: raw
+                return resp
+            def read():
+                if kind == "json":
+                    return proxy._forward_once("/v1/messages", b"{}", {}, {"Read"})[1]
+                return b"".join(self.request()[3])
+            with patch.object(proxy, "_forward" if kind == "json" else "_open_upstream",
+                              side_effect=[response("Ready.</|DSML| invoke>"), response(DSML)]) as sent:
+                first = read()
+                self.assertIn(b"Ready.", first)
+                self.assertNotIn(b"DSML", first)
+                self.assertEqual(sent.call_count, 1)
+                self.assertFalse(proxy._FLIGHTS)
+                second = read()
+                self.assertIn(b"tool_use", second)
+                self.assertEqual(second, read())
+                self.assertEqual(sent.call_count, 2)
+                for key in before:
+                    self.assertEqual(proxy._COUNTS[key], before[key]+1)
+
+    def test_incomplete_owner_wakes_waiter_without_retaining_replay(self):
+        lines = messages(event("message_start", {"message": {}}), text_group("</|DSML| calls>"),
+                         event("message_delta", {"delta": {"stop_reason": "tool_use"}}),
+                         event("message_stop", {}))
+        with patch.object(proxy, "_open_upstream", return_value=FakeResponse(lines)) as opened:
+            owner = self.request()[3]
+            flight = next(iter(proxy._FLIGHTS.values()))
+            waiting = threading.Event()
+            wait = flight.done.wait
+            def observe_wait(timeout):
+                waiting.set()
+                return wait(2)
+            with patch.object(flight.done, "wait", side_effect=observe_wait), ThreadPoolExecutor(1) as pool:
+                follower = pool.submit(self.request)
+                self.assertTrue(waiting.wait(1))
+                result = b"".join(owner)
+                self.assertEqual(result, b"".join(follower.result(timeout=1)[3]))
+                self.assertIn(b"Incomplete tool markup discarded", result)
+                self.assertNotIn(b"tool_use", result)
+                self.assertFalse(proxy._FLIGHTS)
+                self.assertEqual(opened.call_count, 1)
+
+    def test_launcher_rejects_old_parser_without_terminating_it(self):
+        spec = importlib.util.spec_from_file_location("ensure", MODULE_PATH.parent / "scripts/ensure-proxy.py")
+        ensure = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ensure)
+        status = dict(ok=True, upstream="http://localhost", fexor_protocol=2, dedup=True,
+                      request_reference=True)
+        with patch.object(ensure.http.client, "HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps(status).encode()
+            with self.assertRaisesRegex(SystemExit, "Older proxy"):
+                ensure.ready(18788, status["upstream"])
+            response.read.return_value = json.dumps(dict(status, dsml_repair_version=2)).encode()
+            self.assertTrue(ensure.ready(18788, status["upstream"]))
+
     def test_native_tool_starts_before_stream_finishes(self):
         lines = messages(
             event("message_start", {"type": "message_start", "message": {"id": "msg"}}),

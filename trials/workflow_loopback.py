@@ -41,7 +41,12 @@ class Provider(http.server.BaseHTTPRequestHandler):
             data = event("message_start", message=base)
             if scenario != "reset" or seq > 1:
                 data += event("content_block_start", index=0, content_block=dict(type="text", text=""))
-                data += event("content_block_delta", index=0, delta=dict(type="text_delta", text="done"))
+                text = "done"
+                if scenario == "dsml":
+                    text += "</｜DSML｜ parameter></｜DSML｜ invoke></｜DSML｜ calls>"
+                if scenario == "empty_dsml":
+                    text = '</|DSML| invoke>'
+                data += event("content_block_delta", index=0, delta=dict(type="text_delta", text=text))
                 if scenario != "partial":
                     data += event("content_block_stop", index=0)
                     data += event("message_delta", delta=dict(stop_reason="end_turn", stop_sequence=None),
@@ -135,6 +140,8 @@ if __name__ == "__main__":
                 for scenario, compat, expected, error in [
                     ("reset", False, [True], True), ("500", False, [True], True),
                     ("500", True, [True, True], False), ("reset", True, [True, False], False),
+                    ("dsml", False, [True], False), ("dsml", True, [True], False),
+                    ("empty_dsml", True, [True], False),
                     ("partial", True, [True], True), ("blocked", True, [True], True),
                     ("twice", True, [True, True], True)]:
                     calls = []
@@ -143,6 +150,10 @@ if __name__ == "__main__":
                                     error=error, compatibility=compat)
                     assert [bool(r.get("stream")) for r in calls] == expected, (scenario,len(calls))
                     if not error:
+                        if scenario == "dsml":
+                            assert result["result"] == "done"
+                        if scenario == "empty_dsml":
+                            assert "Incomplete tool markup discarded" in result["result"]
                         assert "earlier_results" not in result
                         u = result["usage"]
                         assert (u["input_tokens"], u["cache_read_input_tokens"]) == (

@@ -52,21 +52,22 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 BAR = r"[｜|]"  # U+FF5C fullwidth bar or ASCII pipe
-PARAM_RE = re.compile(
-    rf"<{BAR}DSML{BAR}\s*parameter\s+name=\"([^\"]+)\""
-    rf"(?:\s+string=\"(true|false)\")?\s*>(.*?)</{BAR}DSML{BAR}\s*parameter>",
-    re.S | re.I,
+MARKER = rf"</?{BAR}DSML{BAR}"
+TAG = re.compile(MARKER + r"[^<>]*(?:>|(?=<|\Z))", re.I)
+PARAM = re.compile(rf'<{BAR}DSML{BAR}\s*parameter\s+name="([^"<>]+)"'
+                   r'(?:\s+string="(true|false)")?\s*>', re.I)
+INVOKE = re.compile(rf'<{BAR}DSML{BAR}\s*invoke\s+name="([^"<>]+)"\s*>', re.I)
+LEGACY = re.compile(r'^[ \t]*<([A-Za-z_][\w.\-]*)"\s*>[ \t]*$', re.M)
+CLOSE_PARAM = re.compile(rf"</{BAR}DSML{BAR}\s*parameter\s*>", re.I)
+CLOSE_INVOKE = re.compile(rf"</{BAR}DSML{BAR}\s*invoke\s*>", re.I)
+ENVELOPE = re.compile(rf"<(/?){BAR}DSML{BAR}\s*(calls|tool_calls)\s*>", re.I)
+SPACE = re.compile(r"\s*")
+# Consume literal examples before looking for protocol tokens inside them.
+TOKEN = re.compile(
+    rf'(?P<literal>^(?:[ \t]*>[^\n]*$)|(?P<fence>```|~~~).*?(?:(?P=fence)|\Z)|(?P<ticks>``?).*?(?P=ticks)'
+    rf'|["“‘\']\s*{MARKER}.*?>\s*["”’\']|\\{MARKER}[^<>]*>)'
+    rf'|(?P<legacy>{LEGACY.pattern})|{TAG.pattern}', re.I | re.M | re.S,
 )
-INVOKE_RE = re.compile(
-    rf"<{BAR}DSML{BAR}\s*invoke\s+name=\"([^\"]+)\"\s*>", re.I
-)
-MANGLED_OPEN_RE = re.compile(
-    r'(?m)^[ \t]*<([A-Za-z_][A-Za-z0-9_.\-]*)"\s*>[ \t]*$'
-)
-CLOSE_TAIL_RE = re.compile(
-    rf"\s*(?:</{BAR}DSML{BAR}\s*(?:invoke|calls|tool_calls)\s*>\s*)*", re.I
-)
-ANY_DSML_TAG_RE = re.compile(rf"</?{BAR}DSML{BAR}[^>]*>", re.I)
 
 NUDGE = (
     "Tool protocol (mandatory): when you call a tool, emit a native tool_use "
@@ -87,227 +88,186 @@ def log_line(log_path: str | None, message: str) -> None:
             pass
 
 
-def _param_value(raw: str, is_string: bool) -> Any:
-    value = html.unescape(raw).strip()
-    if is_string:
-        return value
-    try:
-        return json.loads(value)
-    except Exception:
-        return value
+class ToolCatalog(set):
+    def __init__(self, tools):
+        self.required = {}
+        for tool in tools:
+            if not isinstance(tool, dict) or not isinstance(tool.get("name"), str):
+                continue
+            schema = tool.get("input_schema")
+            required = schema.get("required") if isinstance(schema, dict) else None
+            self.required[tool["name"]] = set(required or ())
+        super().__init__(self.required)
 
 
-def _tool_name_ok(name: str, tool_names: set[str] | None) -> bool:
-    if not tool_names:
-        return True
-    return name in tool_names
+_COUNTS_LOCK = threading.Lock()
+_COUNTS = {"incomplete_runs": 0, "repaired_calls": 0}
 
 
-def _infer_name(params: dict[str, Any]) -> str | None:
-    keys = set(params)
-    if "command" in keys:
-        return "Bash"
-    if {"file_path", "old_string", "new_string"} <= keys:
-        return "Edit"
-    if {"file_path", "content"} <= keys:
-        return "Write"
-    if "file_path" in keys:
-        return "Read"
-    if "todos" in keys:
-        return "TodoWrite"
-    if "prompt" in keys:
-        return "Agent"
-    if "query" in keys:
-        return "WebSearch"
-    if "url" in keys:
-        return "WebFetch"
-    if "pattern" in keys:
-        # Glob takes only pattern(+path); Grep has output_mode/glob/type/-i...
-        return "Glob" if keys <= {"pattern", "path"} and "*" in str(params["pattern"]) else "Grep"
-    return None
+class Repair:
+    """One upstream response. Never retain request data in the counters."""
+    def __init__(self):
+        self.incomplete = False
+
+    def reject(self):
+        self.incomplete = True
+        with _COUNTS_LOCK:
+            _COUNTS["incomplete_runs"] += 1
+
+    def converted(self):
+        with _COUNTS_LOCK:
+            _COUNTS["repaired_calls"] += 1
 
 
-# Names the model was trained on that the harness now spells differently.
-TOOL_ALIASES = {"task": "Agent"}
-
-
-def _resolve_name(
-    name: str, params: dict[str, Any], tool_names: set[str] | None
-) -> str | None:
-    """Map a DSML tool name onto a real tool: exact, case-insensitive, alias, inferred."""
-    if _tool_name_ok(name, tool_names):
+def _resolve_name(name, tools):
+    if tools is None or name in tools:
         return name
-    by_lower = {t.lower(): t for t in tool_names or ()}
-    for candidate in (by_lower.get(name.lower()), TOOL_ALIASES.get(name.lower()), _infer_name(params)):
-        if candidate and _tool_name_ok(candidate, tool_names):
-            return candidate
+    matches = [t for t in tools if t.lower() == name.lower()]
+    if len(matches) == 1:
+        return matches[0]
+    if name.lower() == "task" and "Agent" in tools:
+        return "Agent"
     return None
 
 
-def _recover_partial(
-    text: str, tool_names: set[str] | None, log_path: str | None
-) -> tuple[str, list[dict[str, Any]]] | None:
-    """Recover a DSML call whose opening invoke tag is missing.
-
-    DeepSeek occasionally emits the parameter block only, e.g.
-    ``prose</｜DSML｜ parameter>
-    <｜DSML｜ parameter name="command" ...>...</...>``
-    with no ``<｜DSML｜ invoke>``/``<Bash">`` opener. If the parameters infer a
-    known tool, build the call and strip the block; otherwise leave it alone.
-    """
-    matches = list(PARAM_RE.finditer(text))
-    if not matches:
+def _invocation(text, opening, tools):
+    """Only consume contiguous, closed parameters of an explicit invocation."""
+    name = _resolve_name(opening[1], tools)
+    args = {}
+    pos = SPACE.match(text, opening.end()).end()
+    while (param := PARAM.match(text, pos)):
+        end = TAG.search(text, param.end())
+        if not end or not CLOSE_PARAM.fullmatch(end[0]) or param[1] in args:
+            return None
+        raw = html.unescape(text[param.end():end.start()])
+        flag = (param[2] or "").lower()
+        if flag != "true":
+            try:
+                raw = json.loads(raw)
+                json.dumps(raw, allow_nan=False)
+            except ValueError:
+                if flag == "false" or not isinstance(raw, str):
+                    return None
+        args[param[1]] = raw
+        pos = SPACE.match(text, end.end()).end()
+    closing = CLOSE_INVOKE.match(text, pos)
+    if not name or not closing or (opening.re is LEGACY and not args):
         return None
-    params: dict[str, Any] = {}
-    for match in matches:
-        pname = match.group(1)
-        is_string = (match.group(2) or "true").lower() == "true"
-        params[pname] = _param_value(match.group(3), is_string)
-    if not params:
+    if isinstance(tools, ToolCatalog) and not tools.required[name].issubset(args):
         return None
-    name = _infer_name(params)
-    if not name or not _tool_name_ok(name, tool_names):
-        log_line(log_path, f"dsml: partial block, no usable tool (keys={sorted(params)})")
-        return None
-    cleaned = text
-    for match in reversed(matches):
-        cleaned = cleaned[:match.start()] + cleaned[match.end():]
-    cleaned = ANY_DSML_TAG_RE.sub("", cleaned)
-    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
-    log_line(
-        log_path,
-        f"dsml: recovered partial {name}({','.join(sorted(params))})",
-    )
-    return cleaned, [{
-        "type": "tool_use",
-        "id": "toolu_" + uuid.uuid4().hex,
-        "name": name,
-        "input": params,
-    }]
+    return closing.end(), dict(type="tool_use", id="toolu_" + uuid.uuid4().hex,
+                               name=name, input=args)
 
 
-def parse_dsml(
-    text: str, tool_names: set[str] | None = None, log_path: str | None = None
-) -> tuple[str, list[dict[str, Any]]]:
-    """Return (cleaned_text, tool_use_blocks)."""
-    if "DSML" not in text and not MANGLED_OPEN_RE.search(text):
+def parse_dsml(text, tool_names=None, log_path=None, *, repair=None):
+    if "dsml" not in text.lower() and not LEGACY.search(text):
         return text, []
-
-    # Collect openers, both intact invoke tags and the mangled <Bash"> form.
-    candidates: list[tuple[int, int, str]] = []
-    for m in INVOKE_RE.finditer(text):
-        candidates.append((m.start(), m.end(), m.group(1)))
-    for m in MANGLED_OPEN_RE.finditer(text):
-        # Only accept if a parameter block follows within this candidate span.
-        nxt = len(text)
-        for start, _end, _name in candidates:
-            if start > m.start():
-                nxt = min(nxt, start)
-        if PARAM_RE.search(text, m.end(), nxt):
-            candidates.append((m.start(), m.end(), m.group(1)))
-    candidates.sort()
-    # De-duplicate overlapping openers (intact tag wins over mangled line).
-    dedup: list[tuple[int, int, str]] = []
-    for c in candidates:
-        if dedup and c[0] < dedup[-1][1]:
+    repair = repair or Repair()
+    parts, calls, enclosed = [], [], []
+    pos = 0
+    invalid = False
+    wrapper = None
+    while (token := TOKEN.search(text, pos)):
+        if parts and parts[-1].endswith(" ") and text.startswith(" ", pos):
+            pos += 1
+        if pos < token.start():
+            parts.append(text[pos:token.start()])
+        pos = token.end()
+        if token["literal"]:
+            parts.append(token[0])
             continue
-        dedup.append(c)
-    candidates = dedup
-
-    calls: list[dict[str, Any]] = []
-    removals: list[tuple[int, int]] = []
-
-    for idx, (start, end, opener_name) in enumerate(candidates):
-        span_end = candidates[idx + 1][0] if idx + 1 < len(candidates) else len(text)
-        span = text[end:span_end]
-        params: dict[str, Any] = {}
-        last_param_end = end
-        for pm in PARAM_RE.finditer(text, end, span_end):
-            pname = pm.group(1)
-            is_string = (pm.group(2) or "true").lower() == "true"
-            params[pname] = _param_value(pm.group(3), is_string)
-            last_param_end = max(last_param_end, pm.end())
-        if not params:
-            continue  # false positive; leave text untouched
-
-        name = _resolve_name(opener_name, params, tool_names)
-        if not name:
-            log_line(log_path, f"dsml: unknown tool '{opener_name}', leaving as text")
-            continue
-
-        tail = CLOSE_TAIL_RE.match(text, last_param_end)
-        removal_end = tail.end() if tail else last_param_end
-        removals.append((start, removal_end))
-        calls.append(
-            {
-                "type": "tool_use",
-                "id": "toolu_" + uuid.uuid4().hex,
-                "name": name,
-                "input": params,
-            }
-        )
-
-    if not calls:
-        recovered = _recover_partial(text, tool_names, log_path)
-        if recovered:
-            return recovered
-        # No usable calls; leave the text untouched rather than corrupting it.
-        return text, []
-
-    cleaned = text
-    for start, removal_end in reversed(removals):
-        cleaned = cleaned[:start] + cleaned[removal_end:]
-    cleaned = ANY_DSML_TAG_RE.sub("", cleaned)
-    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
-    log_line(
-        log_path,
-        "dsml: converted "
-        + ", ".join(f"{c['name']}({','.join(c['input'])})" for c in calls),
-    )
-    return cleaned, calls
-
-
-def process_message(
-    msg: dict[str, Any],
-    tool_names: set[str] | None,
-    log_path: str | None,
-) -> dict[str, Any]:
-    content = msg.get("content")
-    if not isinstance(content, list):
-        return msg
-    new_content: list[dict[str, Any]] = []
-    added_tool = False
-    # A DSML copy of a call the model also made natively must not run twice.
-    native = {
-        (b.get("name"), json.dumps(b.get("input"), sort_keys=True))
-        for b in content
-        if isinstance(b, dict) and b.get("type") == "tool_use"
-    }
-    for block in content:
-        if not isinstance(block, dict):
-            new_content.append(block)
-            continue
-        if block.get("type") == "text":
-            cleaned, calls = parse_dsml(block.get("text", ""), tool_names, log_path)
-            calls = [
-                c for c in calls
-                if (c["name"], json.dumps(c["input"], sort_keys=True)) not in native
-            ]
-            if calls or cleaned != block.get("text", ""):
-                added_tool = added_tool or bool(calls)
-                if cleaned:
-                    new_content.append({**block, "text": cleaned})
-                new_content.extend(calls)
+        envelope = ENVELOPE.fullmatch(token[0])
+        if envelope:
+            if envelope[1]:
+                if wrapper == envelope[2].lower() and enclosed:
+                    calls.extend(enclosed)
+                else:
+                    invalid = True
+                wrapper = None
             else:
-                new_content.append(block)
-        else:
-            new_content.append(block)
-    if added_tool:
-        msg = {**msg, "content": new_content, "stop_reason": "tool_use"}
-    else:
-        msg = {**msg, "content": new_content}
-    return msg
+                invalid |= wrapper is not None
+                wrapper = envelope[2].lower()
+            enclosed.clear()
+            continue
+        opening = INVOKE.match(text, token.start()) or LEGACY.match(text, token.start())
+        if opening:
+            parsed = _invocation(text, opening, tool_names)
+            if parsed:
+                pos, call = parsed
+                (enclosed if wrapper else calls).append(call)
+                continue
+        invalid = True
+        # Never guess a tool from an orphan parameter or echo its argument.
+        if PARAM.fullmatch(token[0]):
+            following = TAG.search(text, pos)
+            pos = following.start() if following else len(text)
+    if invalid or wrapper:
+        repair.reject()
+    elif not calls:
+        return text, []
+    if parts and parts[-1].endswith(" ") and text.startswith(" ", pos):
+        pos += 1
+    parts.append(text[pos:])
+    return re.sub(r'\n{3,}', '\n\n', "".join(parts)).strip(), calls
 
+
+def _text_runs(blocks):
+    """Only join adjacent plain text. Never cross tool, thinking or metadata boundaries."""
+    pending = []
+
+    def flush():
+        if pending:
+            text = "".join(b["text"] for b in pending)
+            if "dsml" in text.lower() or LEGACY.search(text):
+                yield {"type": "text", "text": text}
+            else:
+                yield from pending
+            pending.clear()
+
+    for block in blocks:
+        if block.get("type") == "text" and set(block) == {"type", "text"}:
+            pending.append(block)
+        else:
+            yield from flush()
+            yield block
+    yield from flush()
+
+
+INCOMPLETE_NOTICE = "[Fexor] Incomplete tool markup discarded. No tool was recovered."
+
+
+def _reason(reason, emitted_tool, repair):
+    if emitted_tool and reason in (None, "end_turn"):
+        return "tool_use"
+    if repair.incomplete and not emitted_tool and reason == "tool_use":
+        return "end_turn"
+    return reason
+
+
+def process_message(msg, tool_names, log_path, *, repair=None):
+    repair = repair or Repair()
+    content = msg["content"]
+    seen = {_tool_signature(b, "") for b in content if b.get("type") == "tool_use"}
+    result = []
+    for block in _text_runs(content):
+        if block["type"] != "text":
+            result.append(block)
+            continue
+        cleaned, calls = parse_dsml(block["text"], tool_names, repair=repair)
+        if cleaned or cleaned == block["text"]:
+            result.append({**block, "text": cleaned})
+        for call in calls:
+            signature = _tool_signature(call, "")
+            if signature not in seen:
+                seen.add(signature)
+                result.append(call)
+                repair.converted()
+    if repair.incomplete and not seen and not any(b.get("text", "").strip() for b in result):
+        result.append({"type": "text", "text": INCOMPLETE_NOTICE})
+    reason = _reason(msg.get("stop_reason"), bool(seen), repair)
+    if reason != msg.get("stop_reason"):
+        msg = {**msg, "stop_reason": reason}
+    return {**msg, "content": result}
 
 def _sse(event: str, data: dict[str, Any]) -> bytes:
     return (
@@ -567,7 +527,7 @@ class EarlyStreamEnd(ValueError):
     """Valid message_start followed by EOF, without any content or delta."""
 
 
-def transform_anthropic_stream(lines: Any, tool_names: set[str], *, require_complete: bool = False) -> Any:
+def transform_anthropic_stream(lines: Any, tool_names: set[str], *, require_complete: bool = False, repair=None) -> Any:
     """Forward native blocks incrementally and repair buffered DSML text blocks."""
     next_index = 0
     states: dict[int, dict[str, Any]] = {}
@@ -578,6 +538,29 @@ def transform_anthropic_stream(lines: Any, tool_names: set[str], *, require_comp
     changed = False
     terminal_delta = False
     seen_indices: set[int] = set()
+
+    repair = repair or Repair()
+    pending = []
+    has_text = False
+
+    def flush_text():
+        nonlocal next_index, emitted_tool, has_text
+        for block in _text_runs(pending):
+            cleaned, calls = parse_dsml(block["text"], tool_names, repair=repair)
+            if cleaned:
+                has_text |= bool(cleaned.strip())
+                yield _block_to_sse({**block, "text": cleaned}, next_index)
+                next_index += 1
+            for call in calls:
+                signature = _tool_signature(call, "")
+                if signature in native_signatures or signature in dsml_signatures:
+                    continue
+                dsml_signatures.add(signature)
+                emitted_tool = True
+                repair.converted()
+                yield _block_to_sse(call, next_index)
+                next_index += 1
+        pending.clear()
 
     for item in _parse_sse_lines(lines):
         event = item["event"]
@@ -598,6 +581,12 @@ def transform_anthropic_stream(lines: Any, tool_names: set[str], *, require_comp
                 changed = True
         elif require_complete and not started and event != "ping":
             raise ValueError("missing message start")
+        if event in ("message_delta", "message_stop"):
+            yield from flush_text()
+            if repair.incomplete and not has_text and not emitted_tool:
+                yield _block_to_sse({"type": "text", "text": INCOMPLETE_NOTICE}, next_index)
+                has_text = True
+                next_index += 1
         if event == "message_delta" and (data.get("delta") or {}).get("stop_reason"):
             terminal_delta = True
         if event == "message_stop":
@@ -619,6 +608,7 @@ def transform_anthropic_stream(lines: Any, tool_names: set[str], *, require_comp
             if btype == "text":
                 states[index] = {"kind": "text", "block": block, "text": block.get("text", "")}
                 continue
+            yield from flush_text()
             if btype == "tool_use" and dsml_signatures:
                 states[index] = {
                     "kind": "buffered_tool",
@@ -666,22 +656,7 @@ def transform_anthropic_stream(lines: Any, tool_names: set[str], *, require_comp
                 if not isinstance(tool_input, dict):
                     raise ValueError("invalid native tool input")
             if state["kind"] == "text":
-                cleaned, calls = parse_dsml(state["text"], tool_names, CONFIG.log_path)
-                filtered = []
-                for call in calls:
-                    signature = _tool_signature(call, json.dumps(call.get("input") or {}))
-                    if signature is not None and signature in native_signatures | dsml_signatures:
-                        continue
-                    filtered.append(call)
-                    if signature is not None:
-                        dsml_signatures.add(signature)
-                if cleaned:
-                    yield _block_to_sse({**state["block"], "text": cleaned}, next_index)
-                    next_index += 1
-                for call in filtered:
-                    emitted_tool = True
-                    yield _block_to_sse(call, next_index)
-                    next_index += 1
+                pending.append({**state["block"], "text": state["text"]})
                 continue
             if state["kind"] == "tool":
                 signature = _tool_signature(state["block"], state["partial_json"])
@@ -703,12 +678,13 @@ def transform_anthropic_stream(lines: Any, tool_names: set[str], *, require_comp
             yield _sse(event, _event_with_index(data, state["index"]))
             continue
 
-        if event == "message_delta" and emitted_tool and (data.get("delta") or {}).get("stop_reason") in (None, "end_turn"):
-            data = {
-                **data,
-                "delta": {**(data.get("delta") or {}), "stop_reason": "tool_use"},
-            }
+        if event == "message_delta":
+            delta = data.get("delta") or {}
+            reason = _reason(delta.get("stop_reason"), emitted_tool, repair)
+            if reason != delta.get("stop_reason"):
+                data = {**data, "delta": {**delta, "stop_reason": reason}}
         yield _sse(event, data)
+    yield from flush_text()
     if require_complete:
         if started and not changed:
             raise EarlyStreamEnd("upstream closed after message_start")
@@ -844,7 +820,7 @@ def _prune_flights(now: float) -> None:
         _FLIGHTS.pop(k, None)
 
 
-def _validated_message(raw: bytes, tool_names: set[str] | None) -> dict[str, Any]:
+def _validated_message(raw: bytes, tool_names: set[str] | None, repair=None) -> dict[str, Any]:
     message = json.loads(raw)
     if (not isinstance(message, dict) or message.get("error") is not None
             or message.get("type", "message") != "message"
@@ -861,7 +837,7 @@ def _validated_message(raw: bytes, tool_names: set[str] | None) -> dict[str, Any
             raise ValueError("invalid tool block")
     if not message["content"] and not message.get("stop_reason"):
         raise ValueError("missing completion")
-    return process_message(message, tool_names, CONFIG.log_path)
+    return process_message(message, tool_names, CONFIG.log_path, repair=repair)
 
 
 def _forward_message(path: str, body: bytes, headers: dict[str, str], tool_names: set[str] | None) -> Result:
@@ -871,7 +847,10 @@ def _forward_message(path: str, body: bytes, headers: dict[str, str], tool_names
             return status, raw, ctype, extra
         # Validate and repair before publication. Followers receive the same
         # repaired IDs, even when DSML conversion generated them locally.
-        message = _validated_message(raw, tool_names)
+        repair = Repair()
+        message = _validated_message(raw, tool_names, repair)
+        if repair.incomplete:
+            extra = {**extra, "x-fexor-dsml-incomplete": "1"}
         return 200, json.dumps(message, ensure_ascii=False, allow_nan=False).encode(), "application/json", extra
     except Exception:
         return 502, _error_body("proxy: invalid or incomplete upstream message"), "application/json", {"x-should-retry": "false"}
@@ -904,7 +883,7 @@ def _forward_once(path: str, body: bytes, headers: dict[str, str], tool_names: s
     with _FLIGHTS_LOCK:
         flight.result = result
         flight.finished_at = time.monotonic()
-        if result[0] != 200:  # only successful answers are reused later
+        if result[0] != 200 or result[3].get("x-fexor-dsml-incomplete"):
             _FLIGHTS.pop(key, None)
     flight.done.set()
     return result
@@ -949,6 +928,8 @@ def _stream_forward_once(
     assert flight is not None
     resp = None
 
+    repair = Repair()
+
     def finish(result: Result) -> None:
         if flight.done.is_set():
             return
@@ -959,7 +940,7 @@ def _stream_forward_once(
             with _FLIGHTS_LOCK:
                 flight.result = result
                 flight.finished_at = time.monotonic()
-                if result[0] != 200 and _FLIGHTS.get(key) is flight:
+                if (result[0] != 200 or repair.incomplete) and _FLIGHTS.get(key) is flight:
                     del _FLIGHTS[key]
                 flight.done.set()
 
@@ -980,7 +961,7 @@ def _stream_forward_once(
                 result = failure
                 try:
                     yield b""
-                    for chunk in transform_anthropic_stream(resp, tool_names, require_complete=True):
+                    for chunk in transform_anthropic_stream(resp, tool_names, require_complete=True, repair=repair):
                         if CONFIG.dedup:
                             output.extend(chunk)
                         yield chunk
@@ -1000,7 +981,7 @@ def _stream_forward_once(
 
         raw = resp.read()
         if status == 200:
-            raw = message_to_sse(_validated_message(raw, tool_names))
+            raw = message_to_sse(_validated_message(raw, tool_names, repair))
             ctype = "text/event-stream"
         result = (status, raw, ctype, trace)
     except Exception as exc:
@@ -1059,6 +1040,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path == "/health":
+            with _COUNTS_LOCK:
+                counts = _COUNTS.copy()
             self._send(
                 200,
                 json.dumps(
@@ -1067,6 +1050,8 @@ class Handler(BaseHTTPRequestHandler):
                         "upstream": CONFIG.upstream,
                         "fexor_protocol": 2,
                         "dsml_repair": True,
+                        "dsml_repair_version": 2,
+                        "dsml_counts": counts,
                         "early_eof_marker": True,
                         "request_reference": True,
                         "dedup": CONFIG.dedup,
@@ -1100,11 +1085,8 @@ class Handler(BaseHTTPRequestHandler):
                     upstream_payload["system"] = system + [{"type": "text", "text": NUDGE}]
                 elif system is None:
                     upstream_payload["system"] = NUDGE
-            tool_names = {
-                t.get("name")
-                for t in (payload.get("tools") or [])
-                if isinstance(t, dict) and t.get("name")
-            }
+            tool_names = ToolCatalog(payload.get("tools") or [])
+
             upstream_path = parsed.path + (("?" + parsed.query) if parsed.query else "")
             upstream_body = json.dumps(upstream_payload).encode("utf-8")
             if stream_requested:
