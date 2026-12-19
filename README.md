@@ -1,8 +1,6 @@
 <div align="center">
 
-<img src="assets/fexor.png" alt="Fexor Code" width="760" />
-
-# Fexor Code
+<h1><img src="assets/fexor-code.svg" alt="Fexor Code by Profexor" width="1024" /></h1>
 
 A terminal coding assistant for macOS, Ubuntu and Windows 11.
 
@@ -64,7 +62,7 @@ ln -s "$PWD/fexor-c0de" "$HOME/.local/bin/fexor-c0de"
 
 On Windows, add the checkout's `windows` directory to your user PATH and open a new terminal. Use `Get-Command fexor-c0de` to confirm which launcher resolves. On macOS or Ubuntu use `command -v fexor-c0de`.
 
-## What changed in December
+## Inside the harness
 
 | Area | Behavior |
 | --- | --- |
@@ -76,13 +74,25 @@ On Windows, add the checkout's `windows` directory to your user PATH and open a 
 | Send Now | **Ctrl+Enter** or **Ctrl+X Ctrl+S** queues a draft behind existing messages. The second shortcut works in terminals that report Ctrl+Enter as Enter. |
 | Code review | `/diff` opens a dialog or a persistent fullscreen panel. Ask attaches a patch to the draft without sending it. `/review` runs model-assisted review. |
 
+### Review a patch before sending it
+
+Open `/diff`, select a file and press **Tab** to focus Ask. Press **Enter** to attach the patch to your draft. You can edit the question before sending it.
+
+![Terminal preview of the bundled workflow plan in the diff viewer with Enter attach highlighted](assets/diff-preview.svg)
+
+*Excerpt from the offline diff viewer using [the example workflow](trials/workflow-local.json) as a new file.*
+
 See the [harness guide](docs/HARNESS.md) for runtime switches, queue behavior, fixtures and known test gaps. The [optional coding verification contract](docs/VERIFICATION_CONTRACT.md) is separate from the default tool loop.
 
 ## Resume a batch
 
 Use `workflow` for independent, read-only analysis. A plan can filter, deduplicate and combine inputs locally, then distribute the remaining items across model workers. The default is four active workers per run, configurable from 1 to 16. A local journal preserves confirmed answers. A worker interrupted before confirmation requires an explicit retry decision.
 
-Try the offline example from the repository after building.
+![The workflow restart test reused 45 confirmed results and ran the remaining 19 items and preserved result order](assets/workflow-resume.svg)
+
+The [restart test](src/services/workflows/engine.test.ts) simulates 64 items. It interrupts the run after 45 confirmed results, resumes the other 19 and checks the order of all 64 answers.
+
+To try the local filtering steps shown in the diff above, run this example from the repository after building.
 
 ```sh
 ./cli-dev workflow run trials/workflow-local.json --no-session-persistence
@@ -93,6 +103,10 @@ This returns `src/a.ts, src/b.ts` with zero model calls. See [workflow plans and
 ## Caching and costs
 
 Use `/cost` to see **cached input, uncached input and estimated cost**. A new turn still sends history. Both services decide which matching prefixes qualify for a discount. Cached tokens can still incur charges.
+
+![The profile proxy can replay a saved reply or send a request to the provider. The example shows 800 cached tokens followed by a local replay.](assets/flash-routing.svg)
+
+The [offline cost fixture](trials/cache.ts) shows the same 800 cached tokens twice. The first line records provider usage. The second is a local replay of that reply, so Fexor counts the estimated charge once.
 
 Fexor keeps earlier text blocks and MCP tool order stable. The local proxy combines identical concurrent requests and replays up to 32 completed responses for up to 10 minutes by default. Both profiles default to conservative recovery. Opting into `FEXOR_RECOVERY_MODE=compatibility` permits one replacement after a qualifying early cutoff or unhinted HTTP 500. A second generation can cost money.
 

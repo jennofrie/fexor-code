@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="494" viewBox="0 0 1024 494" role="img" aria-labelledby="title desc">
+  <title id="title">How a Flash request is served with the default proxy</title>
+  <desc id="desc">The CLI sends a request to the selected profile’s local proxy. An identical request can reuse a completed response. A new generation goes to the provider, which may discount a matching input prefix. The offline cost example shows one completion and one replay.</desc>
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="1" fill="#80bfcb" opacity=".14"/>
+    </pattern>
+  </defs>
+  <rect width="1024" height="494" rx="18" fill="#0c1522"/>
+  <rect width="1024" height="308" rx="18" fill="url(#grid)"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <g font-size="16" font-weight="bold" letter-spacing="2.2">
+      <text x="36" y="43" fill="#8beccb">DEFAULT REQUEST PATH</text>
+    </g>
+    <g fill="#142332" stroke="#3d5668" stroke-width="1.5">
+      <rect x="36" y="127" rx="12" width="190" height="102"/>
+      <rect x="285" y="127" rx="12" width="221" height="102"/>
+      <rect x="620" y="62" rx="12" width="368" height="100" fill="#0f2d2f" stroke="#398875"/>
+      <rect x="620" y="194" rx="12" width="368" height="100" fill="#11273d" stroke="#416e93"/>
+    </g>
+    <g fill="none" stroke-width="2.5" stroke-linejoin="round">
+      <path d="M226 178H273m-9-8 9 8-9 8" stroke="#9fbed1"/>
+      <path d="M506 178H555V122Q555 112 565 112H608m-9-8 9 8-9 8" stroke="#76eec8"/>
+      <path d="M555 178V234Q555 244 565 244H608m-9-8 9 8-9 8" stroke="#91caff"/>
+    </g>
+    <circle cx="555" cy="178" r="5" fill="#e2eef8"/>
+    <g text-anchor="middle">
+      <text x="131" y="172" fill="#f3f9ff" font-family="Menlo, Consolas, monospace" font-weight="bold" font-size="22">fexor-c0de</text>
+      <text x="131" y="202" fill="#bccedc" font-size="19">Send a turn</text>
+      <text x="395" y="172" fill="#f3f9ff" font-weight="bold" font-size="23">Profile proxy</text>
+      <text x="395" y="202" fill="#bccedc" font-size="19">Check for a match</text>
+    </g>
+    <g font-size="23" font-weight="bold">
+      <text x="644" y="102" fill="#83efc6">Local replay</text>
+      <text x="644" y="234" fill="#9ed2ff">Provider generation</text>
+    </g>
+    <g fill="#dbebf7" font-size="19">
+      <text x="644" y="133">Return a saved answer.</text>
+      <text x="644" y="265">A matching prefix may cost less.</text>
+    </g>
+    <path d="M36 323H988" stroke="#2d4455"/>
+    <g font-family="Menlo, Consolas, monospace">
+      <text x="36" y="363" font-size="21" font-weight="bold" fill="#84eac5">/cost</text>
+      <text x="988" y="362" font-size="16" text-anchor="end" fill="#adc5d6">Offline example · DeepSeek Flash</text>
+      <g font-size="20" fill="#e0ecf5" xml:space="preserve">
+        <text x="36" y="398">Recent settled usage</text>
+        <text x="36" y="429">  main …12345678: <tspan fill="#9ed2ff">800 cached</tspan>, 0 fresh, 2 out</text>
+        <text x="36" y="460">  main: 800 cached, 0 fresh, 2 out <tspan fill="#83efc6">(local replay)</tspan></text>
+      </g>
+    </g>
+  </g>
+</svg>

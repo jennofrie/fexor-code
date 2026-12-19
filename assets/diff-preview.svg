@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="503" viewBox="0 0 1024 503" role="img" aria-labelledby="title desc">
+  <title id="title">Fexor Code diff preview with Ask selected</title>
+  <desc id="desc">An excerpt from the offline terminal fixture showing the twelve added lines of trials/workflow-local.json. Enter attaches the patch to the draft.</desc>
+  <rect width="1024" height="503" rx="18" fill="#0c1522"/>
+  <g font-family="Menlo, Consolas, monospace" font-size="20" fill="#e2eff7">
+    <g fill="#60788d">
+      <circle cx="43" cy="34" r="6"/><circle cx="65" cy="34" r="6"/><circle cx="87" cy="34" r="6"/>
+    </g>
+    <text x="512" y="41" text-anchor="middle" fill="#bdd1e0" font-size="18">Fexor Code  /  diff</text>
+    <path d="M1 68H1023" stroke="#2c4154"/>
+    <text x="38" y="109" font-weight="bold">trials/workflow-local.json</text>
+    <rect x="28" y="131" height="306" width="968" rx="8" fill="#102c2c"/>
+    <g fill="#a0f3cc" xml:space="preserve">
+      <text x="51" y="159"><tspan fill="#85aba9"> 1 </tspan>+{</text>
+      <text x="51" y="182"><tspan fill="#85aba9"> 2 </tspan>+  "version": 1,</text>
+      <text x="51" y="205"><tspan fill="#85aba9"> 3 </tspan>+  "id": "local-example",</text>
+      <text x="51" y="228"><tspan fill="#85aba9"> 4 </tspan>+  "revision": "example-v1",</text>
+      <text x="51" y="251"><tspan fill="#85aba9"> 5 </tspan>+  "maxAttempts": 1,</text>
+      <text x="51" y="274"><tspan fill="#85aba9"> 6 </tspan>+  "items": ["src/a.ts", "README.md", "src/b.ts", "src/a.ts"],</text>
+      <text x="51" y="297"><tspan fill="#85aba9"> 7 </tspan>+  "steps": [</text>
+      <text x="51" y="320"><tspan fill="#85aba9"> 8 </tspan>+    { "op": "filter", "contains": ".ts" },</text>
+      <text x="51" y="343"><tspan fill="#85aba9"> 9 </tspan>+    { "op": "unique" },</text>
+      <text x="51" y="366"><tspan fill="#85aba9">10 </tspan>+    { "op": "join", "separator": ", " }</text>
+      <text x="51" y="389"><tspan fill="#85aba9">11 </tspan>+  ]</text>
+      <text x="51" y="412"><tspan fill="#85aba9">12 </tspan>+}</text>
+    </g>
+    <text x="38" y="476" fill="#b6cadb" font-size="19">↑/↓ scroll · PgUp/PgDn page · <tspan fill="#83efc6" font-weight="bold">Enter attach</tspan> · tab ask/source · Esc back</text>
+  </g>
+</svg>

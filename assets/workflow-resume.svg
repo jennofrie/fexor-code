@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="332" viewBox="0 0 1024 332" role="img" aria-labelledby="title desc">
+  <title id="title">Resuming a 64-item workflow</title>
+  <desc id="desc">In the offline interruption test, 45 checked items were recovered from the journal and 19 arrow-marked items ran on resume. The final output kept the original order.</desc>
+  <defs>
+    <g id="saved">
+      <rect width="27" height="27" rx="6" fill="#183f3c" stroke="#31836c"/>
+      <path d="M7 14l4.5 4.5L20 9" fill="none" stroke="#87f2c4" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+    <g id="new">
+      <rect width="27" height="27" rx="6" fill="#173453" stroke="#426e92"/>
+      <path d="M10 7l10 6.5L10 20Z" fill="#9cd2ff"/>
+    </g>
+  </defs>
+  <rect width="1024" height="332" rx="18" fill="#0c1522"/>
+  <g transform="translate(40 37)">
+    <use href="#saved" x="0" y="0"/>
+    <use href="#saved" x="33" y="0"/>
+    <use href="#saved" x="66" y="0"/>
+    <use href="#saved" x="99" y="0"/>
+    <use href="#saved" x="132" y="0"/>
+    <use href="#saved" x="165" y="0"/>
+    <use href="#saved" x="198" y="0"/>
+    <use href="#saved" x="231" y="0"/>
+    <use href="#saved" x="0" y="33"/>
+    <use href="#saved" x="33" y="33"/>
+    <use href="#saved" x="66" y="33"/>
+    <use href="#saved" x="99" y="33"/>
+    <use href="#saved" x="132" y="33"/>
+    <use href="#saved" x="165" y="33"/>
+    <use href="#saved" x="198" y="33"/>
+    <use href="#saved" x="231" y="33"/>
+    <use href="#saved" x="0" y="66"/>
+    <use href="#saved" x="33" y="66"/>
+    <use href="#saved" x="66" y="66"/>
+    <use href="#saved" x="99" y="66"/>
+    <use href="#saved" x="132" y="66"/>
+    <use href="#saved" x="165" y="66"/>
+    <use href="#saved" x="198" y="66"/>
+    <use href="#saved" x="231" y="66"/>
+    <use href="#saved" x="0" y="99"/>
+    <use href="#saved" x="33" y="99"/>
+    <use href="#saved" x="66" y="99"/>
+    <use href="#saved" x="99" y="99"/>
+    <use href="#saved" x="132" y="99"/>
+    <use href="#saved" x="165" y="99"/>
+    <use href="#saved" x="198" y="99"/>
+    <use href="#saved" x="231" y="99"/>
+    <use href="#saved" x="0" y="132"/>
+    <use href="#saved" x="33" y="132"/>
+    <use href="#saved" x="66" y="132"/>
+    <use href="#saved" x="99" y="132"/>
+    <use href="#saved" x="132" y="132"/>
+    <use href="#saved" x="165" y="132"/>
+    <use href="#saved" x="198" y="132"/>
+    <use href="#saved" x="231" y="132"/>
+    <use href="#saved" x="0" y="165"/>
+    <use href="#saved" x="33" y="165"/>
+    <use href="#saved" x="66" y="165"/>
+    <use href="#saved" x="99" y="165"/>
+    <use href="#saved" x="132" y="165"/>
+    <use href="#new" x="165" y="165"/>
+    <use href="#new" x="198" y="165"/>
+    <use href="#new" x="231" y="165"/>
+    <use href="#new" x="0" y="198"/>
+    <use href="#new" x="33" y="198"/>
+    <use href="#new" x="66" y="198"/>
+    <use href="#new" x="99" y="198"/>
+    <use href="#new" x="132" y="198"/>
+    <use href="#new" x="165" y="198"/>
+    <use href="#new" x="198" y="198"/>
+    <use href="#new" x="231" y="198"/>
+    <use href="#new" x="0" y="231"/>
+    <use href="#new" x="33" y="231"/>
+    <use href="#new" x="66" y="231"/>
+    <use href="#new" x="99" y="231"/>
+    <use href="#new" x="132" y="231"/>
+    <use href="#new" x="165" y="231"/>
+    <use href="#new" x="198" y="231"/>
+    <use href="#new" x="231" y="231"/>
+  </g>
+  <path d="M338 38V294" stroke="#2d4455"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="382" y="57" fill="#8beccb" font-size="16" font-weight="bold" letter-spacing="2.2">WORKFLOW RESUME</text>
+    <text x="380" y="107" fill="#f3f9ff" font-size="34" font-weight="bold" letter-spacing="-.7">Interrupted after 45 of 64 items</text>
+    <g font-size="44" font-weight="bold">
+      <text x="380" y="179" fill="#87f2c4">45</text>
+      <text x="683" y="179" fill="#9cd2ff">19</text>
+    </g>
+    <g font-size="22" fill="#e1eaf1">
+      <text x="447" y="174">results reused</text>
+      <text x="750" y="174">items run on resume</text>
+    </g>
+    <path d="M382 216H984" stroke="#2d4455"/>
+    <text x="382" y="256" fill="#ccdce8" font-size="21">All 64 results returned in the original order.</text>
+    <text x="382" y="291" fill="#9bb6cc" font-size="18">Offline test with a local SQLite journal</text>
+  </g>
+</svg>
