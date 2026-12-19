@@ -1,6 +1,6 @@
 # Fexor Flash profiles and prompt caching
 
-19 December 2026 · macOS, Ubuntu and Windows 11
+20 December 2026 · macOS, Ubuntu and Windows 11
 
 ## Which provider is active?
 
@@ -32,7 +32,27 @@ Configure only the profiles you use. Keep secrets out of the repository, command
 
 Build with `bun run build:dev:full`. Run `./cli-dev --version` or `.\cli-dev.exe --version` to check the binary independently. Then run the matching wrapper with `--version` to check profile loading and the default proxy route without an inference request.
 
-`scripts/ensure-proxy.py` checks the expected upstream, protocol version 2 and duplicate suppression before reusing a local process. A cold Windows launch can take several seconds while the OS checks an unused port. If another service owns the port, choose a free one with `REFUSELESS_PROXY_PORT` or `DEEPSEEK_PROXY_PORT`. Changing ports or restarting the proxy starts a separate in-memory cache. After a proxy update, let active work finish before restarting an older process. A binary rebuild alone does not reload a running Python process.
+`scripts/ensure-proxy.py` verifies the upstream, protocol 2, duplicate suppression, request references and DSML repair version 2. A cold Windows port check may take several seconds. A running proxy keeps its loaded parser until it exits.
+
+When the default port hosts an older matching Fexor proxy, new launches can use `18790` for Refuseless or `18791` for DeepSeek. The launcher reports the selected address. Existing clients keep their original connection. Explicit `REFUSELESS_PROXY_PORT` or `DEEPSEEK_PROXY_PORT` overrides stay pinned. A different service or mismatched provider stops startup. Finish any outstanding work before retiring an old proxy. Starting a separate process creates a separate in-memory replay cache.
+
+## Diagnose incomplete tool markup
+
+Stray closing tags like `</｜DSML｜ invoke>` indicate malformed output. Only provider usage counters can establish how much input was cached.
+
+- The proxy buffers adjacent plain text until a non-text boundary or the end of the message. It preserves fenced, inline-code and directly quoted examples. Use a code fence for literal protocol examples.
+- A converted call needs a declared tool name, closed invocation, complete parameters and any required fields listed by the tool. A missing tool name is never guessed from argument names. Native calls survive a malformed text neighbor.
+- Ordinary prose survives orphan closing tags. If no visible text or tool survives, Fexor displays a local incomplete-markup notice. Check the actual tool result before assuming work was done.
+- An incomplete reply can reach callers already waiting on that request. It leaves no completed replay entry. The parser makes no follow-up request. A subsequent manual resend may start a new billable generation.
+
+Check the port printed at startup with `curl -fsS http://127.0.0.1:18788/health` on Unix or `Invoke-RestMethod http://127.0.0.1:18788/health` in PowerShell. Substitute the active port. Look for `dsml_repair_version` equal to `2` and `dsml_counts`.
+
+| Counter | Meaning |
+| --- | --- |
+| `incomplete_runs` | Groups of adjacent text with at least one rejected or incomplete DSML fragment. Multiple tags can count as one group. |
+| `repaired_calls` | DSML calls converted to tool blocks after duplicate filtering. Conversion does not prove execution. |
+
+Counters are local to that proxy process, reset on restart and contain no content or request identifiers. A local replay bypasses parsing and leaves both counts unchanged.
 
 ## How Fexor limits repeat charges
 
@@ -44,7 +64,7 @@ Build with `bun run build:dev:full`. Run `./cli-dev --version` or `.\cli-dev.exe
 
 Leave `FEXOR_RECOVERY_MODE` unset for conservative handling on both profiles. For an explicit trial, set `FEXOR_RECOVERY_MODE=compatibility` before launching. One unhinted initial HTTP 500 can trigger a delayed streaming retry. A clean EOF after a message start and before content can trigger one non-stream request. `CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1` disables that replacement. The replacement can incur a new charge. Changing the stream flag changes the request identity.
 
-A partial answer, dispatched tool, cancellation, explicit no-retry signal or local replay blocks the speculative replacement. A buffered stream needs the repair proxy's early-EOF marker. An older resident proxy can continue serving current sessions. The launcher warns when the reference and marker features are unavailable. Finish active work before replacing an old proxy, or choose an unused profile port for a new one. A new proxy starts with an empty replay cache.
+A partial answer, dispatched tool, cancellation, explicit no-retry signal or local replay blocks the speculative replacement. A buffered stream needs the repair proxy’s early-EOF marker. Malformed DSML in a completed response does not set that marker.
 
 ## Reading costs
 
@@ -75,7 +95,7 @@ For example, 100,000 fully cached input tokens still cost about $0.0025 on Refus
 ## Offline verification
 
 - `python3 -B trials/workflow_loopback.py` drives both compiled Unix launcher profiles through a temporary proxy after a full build. It checks steady prefixes, retry limits, final counters and workflow reuse.
-- `python3 trials/proxy_stream_test.py` covers SSE delivery, delayed followers, invalid replies, disconnected owners and retry after eviction. On Windows use `python`.
+- `python3 -B trials/proxy_stream_test.py` covers 28 cases including cross-block splits, literal examples, orphan tags, required arguments, native calls, replay eviction, waiting callers, counters and launcher selection. On Windows use `python`.
 - `bun run trials/wire.ts` captures synthetic SDK parameters for both providers, including restored history and reordered MCP registrations. The stream-reset case drives the real streaming executor with a simulated write and checks for one result and no fallback.
 - `bun run trials/cache.ts` checks final totals, zero overrides, local replay, estimates and seven failure statuses per profile. These standalone tests mock inference.
 - `./trials/check.sh --suite` and `./trials/check-diff.sh` are the Ubuntu regression commands. Use `bun run build:dev:full` and `bun run build` for the interactive and stable binaries. Windows builds end in `.exe`.

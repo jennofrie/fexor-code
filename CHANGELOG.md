@@ -2,6 +2,15 @@
 
 The Fexor package version is `2.1.312`. Development builds also include a date and Git revision. See the [README](README.md) for current commands and the [profile guide](docs/FLASH-CACHE.md) for current defaults.
 
+## 2026-12-20
+
+### Flash response repair
+
+- Recover complete DSML across adjacent text blocks. Strip orphan closing tags while preserving prose, quoted examples and independent native calls. Require declared tools and complete arguments.
+- Exclude incomplete markup from completed replay storage across streaming, JSON and JSON-to-stream responses. Keep current waiters on the same request.
+- Add [process-local counters](docs/FLASH-CACHE.md#diagnose-incomplete-tool-markup) and separate new launches from an older active parser on default profile ports.
+- Record [cross-platform checks](docs/HARNESS.md#dsml-repair-verification), including the existing Ubuntu sandbox failure.
+
 ## 2026-12-19
 
 ### Documentation and terminal previews

@@ -71,7 +71,7 @@ On Windows, add the checkout's `windows` directory to your user PATH and open a 
 | Area | Behavior |
 | --- | --- |
 | Tool scheduling | Independent reads run concurrently, with a default limit of 10 per scheduler. Exclusive writes wait for earlier reads. Later reads wait for the write. |
-| Streaming and recovery | Native tool blocks can arrive before the upstream reply finishes. The proxy buffers text to repair DSML calls, suppresses duplicate representations and discards incomplete responses. |
+| Streaming and recovery | Native tool calls can arrive early. The proxy joins adjacent text fragments, repairs complete DSML calls and removes stray tool tags. Incomplete markup never triggers a replacement generation by itself. |
 | Agents and memory | Queued top-level agents can cancel without consuming a slot. Releasing a slot twice has no effect. Session memory advances its cursor only after a confirmed edit. |
 | Tools and MCP skills | Official Flash can defer tool schemas while keeping declarations stable across turns. Refuseless uses ordinary declarations. Modern MCP skills load bodies on invocation and verify declared manifests. |
 | Project context | Each directory tries `CLAUDE.md` and `.claude/CLAUDE.md` first. If neither supplies instructions, it falls back to `AGENTS.md`. |
@@ -126,12 +126,17 @@ flowchart LR
     B -->|"Completed match"| C["Replay locally"]
     B -->|"Still in flight"| D["Wait for the owner"]
     B -->|"New request"| E["Selected provider"]
-    E --> F["Report fresh and cached tokens"]
+    E --> F{"Complete reply with valid markup?"}
+    F -->|"Yes"| G["Deliver and retain for local replay"]
+    F -->|"Broken DSML"| H["Keep usable content, skip replay storage"]
+    F -->|"Transport failed"| I["Apply recovery policy"]
 ```
 
 The [offline cost fixture](trials/cache.ts) shows the same 800 cached tokens twice. The first line records simulated provider usage. The second is a local replay of that reply, so Fexor counts the estimated charge once.
 
 Fexor keeps earlier text blocks and MCP tool order stable. The local proxy combines identical concurrent requests and replays up to 32 completed responses for up to 10 minutes by default. Both profiles default to conservative recovery. Opting into `FEXOR_RECOVERY_MODE=compatibility` permits one replacement after a qualifying early cutoff or unhinted HTTP 500. A second generation can cost money.
+
+**If a reply contains broken tool markup**, Fexor keeps usable prose and native calls. A markup-only reply produces a local notice when no tool can be recovered. Check [local repair counters](docs/FLASH-CACHE.md#diagnose-incomplete-tool-markup) before resending. A deliberate resend can be billable. The proxy cannot force a provider cache hit.
 
 Flash uses local work labels by default. `/cost` groups attempts, retries and replays by purpose. Recent completed calls include the last eight characters of a request reference when available. Compare settled dashboard rows. A running request can show its full input size before final cache counters arrive.
 
@@ -147,7 +152,7 @@ bun test src/services/workflows/engine.test.ts
 python3 -B trials/workflow_loopback.py  # Unix launcher after a full build
 ```
 
-The [tested harness revision](https://github.com/jennofrie/fexor-code/commit/acc3606f3848422db224ea59168787f4fc13d397) passed **196 Bun tests** and **19 proxy tests** on macOS. Both compiled Flash profiles passed the loopback checks using dummy credentials. The prior Ubuntu suite recorded a Bubblewrap failure. Native Windows and Ubuntu still need this revision tested. See [verification details](docs/HARNESS.md#workflow-and-recovery-verification). Live billing and realized savings remain unverified.
+The [December 20 checks](docs/HARNESS.md#dsml-repair-verification) passed **28 proxy tests per platform** on macOS, Ubuntu and Windows 11. All three full development builds booted. The Mac passed 196 Bun tests. Ubuntu passed 195 with one existing Bubblewrap failure. The Windows run covered the proxy, launcher and compiled loopback cases. No paid inference was used.
 
 ## Search, context and voice
 
