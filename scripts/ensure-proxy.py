@@ -9,7 +9,9 @@ import time
 
 
 def ready(port: int, upstream: str) -> bool:
-    local = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+    # Windows can take about two seconds to report WSAECONNREFUSED for
+    # an unused port. A one-second timeout incorrectly rejects a cold launch.
+    local = http.client.HTTPConnection("127.0.0.1", port, timeout=4 if os.name == "nt" else 1)
     try:
         local.request("GET", "/health")
         response = local.getresponse()
