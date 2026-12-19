@@ -11,7 +11,7 @@ A clear description of what went wrong.
 **To reproduce**
 
 1. Build: `bun run build:dev:full`
-2. Run: `./cli-dev ...`
+2. Provide the exact command with sensitive arguments removed. Include the profile and whether you used the wrapper or the binary directly.
 3. See error
 
 **Expected behavior**
@@ -19,10 +19,10 @@ What you expected to happen.
 
 **Environment**
 
-- fexor-code version: `./cli-dev --version`
+- Git revision and binary version from `git rev-parse --short HEAD` and `./cli-dev --version` (Windows `.\cli-dev.exe --version`)
 - Bun version: `bun --version`
 - OS / arch:
-- Provider / launcher (if relevant): e.g. `fexor-launch.sh deepseek`, `fexor-launch.sh refuseless`
+- Profile and proxy mode, if relevant. Examples include `fexor-c0de deepseek` and `fexor-c0de refuseless`.
 
 **Logs / output**
-Paste relevant terminal output (redact any secrets).
+Include only sanitized output. Omit credentials, transcripts, workflow databases and private provider responses.

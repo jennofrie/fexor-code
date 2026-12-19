@@ -6,7 +6,7 @@ labels: enhancement
 ---
 
 **What feature or flag?**
-If it's a feature flag from [FEATURES.md](../../FEATURES.md), name it (e.g. `DIRECT_CONNECT`).
+For a flag, give its exact name, a current call site and the [build variant](../../FEATURES.md) you tested.
 
 **Why is it valuable?**
 What does it enable for users of fexor-code?

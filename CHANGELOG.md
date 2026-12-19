@@ -4,6 +4,11 @@ The Fexor package version is `2.1.312`. Development builds also include a date a
 
 ## 2026-12-19
 
+### Documentation and terminal previews
+
+- Publish real startup and diff views from the local build with diagrams for request routing and workflow recovery.
+- Align the agent guides with the current launchers, build flags and tests. Preserve the October upstream comparison through pinned links in the October entry below.
+
 ### Resumable workflows and Flash recovery
 
 - Add [local plans](docs/WORKFLOWS.md), bounded per-stage fan-out, optional staggered starts, durable result validation and explicit recovery for unconfirmed attempts.
@@ -248,11 +253,7 @@ exact existing call-site contracts, verified per-flag, and shipped in `cli-dev`.
 
 ## [2.1.309] — Upstream delta port — 2026-10-24
 
-Reconstructed upstream source was compared against the installed Claude Code
-`2.1.309` native binary. The binary embeds 133 plaintext JS source modules
-(28 MB); these were carved and inspected statically with REA and source-level
-diffing. Full upstream changelog for `2.1.89`–`2.1.310` and a categorised CSV
-of all 6,313 entries are in `docs/upstream/`.
+This historical comparison used the October 2026 snapshot. The archived [delta report](https://github.com/jennofrie/fexor-code/blob/2df6cc77f419d0d7315e8e65aba0489d7bcfc1f8/docs/UPSTREAM-2.1.309-DELTA.md), [upstream release notes](https://github.com/jennofrie/fexor-code/blob/2df6cc77f419d0d7315e8e65aba0489d7bcfc1f8/docs/upstream/CHANGELOG-2.1.89-2.1.310.md) and [categorized CSV](https://github.com/jennofrie/fexor-code/blob/2df6cc77f419d0d7315e8e65aba0489d7bcfc1f8/docs/upstream/changes-2.1.89-2.1.310.csv) remain available at their original revision. Use [the harness guide](docs/HARNESS.md) for current behavior.
 
 ### Added — token efficiency and bounded context
 

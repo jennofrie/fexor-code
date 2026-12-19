@@ -1,8 +1,6 @@
-# CONTEXT — Fexor Code ubiquitous language
+# Fexor Code glossary
 
-A glossary of the domain terms used in this harness. Kept free of implementation
-detail — this is _language_, not spec. Ambiguous or contested terms are flagged
-for resolution (the `/grilling` skill sharpens them).
+For active commands, source locations and tests, start with the [project map](docs/agents/domain.md).
 
 ## Stable terms
 
@@ -36,33 +34,33 @@ user, auto-approves, or is denied.
 **MCP server** — a Model Context Protocol server the harness connects to
 (stdio / SSE / HTTP / WebSocket) to expose extra tools, resources, or prompts.
 
-**Skill** — a markdown-defined workflow invokable by `/name`. Either
-model-invoked (auto-triggered by description) or user-invoked (typed). Lives in
-`~/.claude/skills/` or `.claude/skills/`.
+**Skill** — instructions or tools exposed through the skill system. Sources include local project files, installed plugins and MCP servers. Modern MCP skills can defer loading the body until invocation.
 
 **Compaction** — summarizing and dropping older context when a session
 approaches the model's context limit, preserving key facts in a synthetic
 boundary message.
 
-**Snip** — a manual drop of a contiguous history range (distinct from
-compaction, which is automatic and summarizing).
+**Snip** — removal of a selected history range. Compaction summarizes earlier context and may run manually or automatically.
 
 **Feature flag** — a compile-time `feature('NAME')` macro that gates
 experimental code in or out of a build.
 
-## Provider & Model (resolved 2026-07-26 via grill Q1)
+## Profiles and accounting
 
-**Provider** — the API _transport_: the wire shape, endpoint base URL, and auth
-method used to reach a model. The seam that varies across `firstParty`/Anthropic,
-Z.ai's Anthropic-compatible endpoint, Bedrock, Vertex, OpenAI-shape endpoints.
-This is what `getAPIProvider()` returns. _A Provider **serves** Models._
+**Provider** — the service processing a model request. Multiple providers can expose related models or accept the same Messages format. The SDK transport alone cannot identify the billing service.
 
-**Model** — a specific served model: its ID (e.g. `glm-5.2[1m]`,
-`glm-5.3[1m]`), its capabilities (thinking, max_effort), and its context
-window. _A Model is **served by** exactly one Provider._ Selecting a Model
-implicitly selects its serving Provider.
+**Profile** — a launcher configuration combining a provider endpoint, model, defaults, credential lookup and configuration directory. The two Flash profiles have separate balances and caches.
 
-So **GLM-5.2 and GLM-5.3 are Models served by the Z.ai-Anthropic Provider** —
-not Providers in their own right. The earlier operator phrase "the GLM
-provider" is resolved to mean _the Model+Provider pair_, spelled out when
-precision matters.
+**Model** — the identifier and capabilities selected within a profile. A model alias can change its underlying release. Check the [wire identifiers](docs/FLASH-CACHE.md#which-provider-is-active) for each profile.
+
+**Prefix cache hit** — the provider reports that it reused an earlier input prefix. The provider can still charge for cached input.
+
+**Local replay** — the selected proxy returns an earlier complete reply for a matching request. A concurrent follower can also wait for the original request. Neither path starts another generation for that follower.
+
+## Workflows
+
+**Workflow** — a bounded sequence of operations on a list of strings. Local transforms need no model. A map stage starts one read-only worker per remaining item that needs a result.
+
+**Worker** — a single-turn CLI process in a workflow. Workflow capacity is separate from ordinary subagent and tool limits.
+
+**Journal** — local SQLite records for a persistent workflow, including attempts and confirmed answers. An unknown outcome requires a deliberate retry decision. Resuming a journal recovers confirmed work at item boundaries.

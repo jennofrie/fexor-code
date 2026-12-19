@@ -14,7 +14,7 @@ Expect one string, `src/a.ts, src/b.ts`, and zero workers. Names in the plan are
 
 ## Run a model plan
 
-The example below makes up to two model calls on its first successful pass. Save it as `review.json` only if you intend to send the items to the selected provider. Use `fexor-c0de deepseek workflow …` for official Flash or `fexor-c0de refuseless workflow …` for Refuseless Fast.
+The example below starts two workers on a successful first pass. Transport retries can increase the request count. Save it as `review.json` only if you intend to send the items to the selected provider. Use `fexor-c0de deepseek workflow …` for official Flash or `fexor-c0de refuseless workflow …` for Refuseless Fast.
 
 ```json
 {

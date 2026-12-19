@@ -3,6 +3,6 @@ contact_links:
   - name: Security report
     url: https://github.com/jennofrie/fexor-code/security/advisories/new
     about: Report vulnerabilities or leaked secrets privately (do not open a public issue).
-  - name: Feature-flag audit
+  - name: Build variants and feature flags
     url: https://github.com/jennofrie/fexor-code/blob/main/FEATURES.md
-    about: The full list of feature flags and reconstruction notes.
+    about: Current stable and full build flags, runtime requirements and testing guidance.

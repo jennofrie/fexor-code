@@ -194,7 +194,6 @@ verification again.
   tool assemblies. A tool already present in an assembled first-turn pool may
   instead return the normal initialization error.
 
-## Evaluation
+## Offline verification
 
-The GLM-based paired evaluator (`scripts/eval/`) was removed on 2026-12-16
-with the GLM launcher. It is in git history before that date.
+Run `bun test src/services/verification` from the repository root for contract, execution policy, gate, isolation and trust coverage. Record the host platform and actual exit status. See [the Ubuntu baseline](HARNESS.md#reproduce-on-ubuntu) for the previously observed Bubblewrap error.

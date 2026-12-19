@@ -6,15 +6,22 @@ sized per provider.
 
 ## Boot path
 
+The entry point handles version and workflow commands before normal startup. An interactive turn and a headless request use separate front ends for the same query loop. Paths in the diagram are relative to `src/`.
+
 ```mermaid
 flowchart TD
-    A["entrypoints/cli.tsx<br/><sub>argv · fast-paths (--version, daemon, bg, remote-control)</sub>"] --> B["main.tsx<br/><sub>config + auth resolution · migrations · tool/MCP/agent assembly · permission context · entry dispatch</sub>"]
-    B --> C["setup.ts<br/><sub>node guard · UDS socket · hooks snapshot · worktree · prefetch · attribution/team-mem init</sub>"]
-    C --> D["screens/REPL.tsx<br/><sub>Ink/React UI · message state · dialog focus · onSubmit → query</sub>"]
-    D --> E["query.ts<br/><sub>streaming generator: assemble → compact → model → stream → tools → permission gate → loop</sub>"]
-    E --> Q["QueryEngine.ts<br/><sub>SDK/headless wrapper · usage accounting</sub>"]
-    style A fill:#111827,stroke:#8b5cf6,color:#fff
-    style E fill:#1e1b4b,stroke:#8b5cf6,color:#fff
+    A["entrypoints/cli.tsx"] -->|"workflow"| W["services/workflows/command.ts"]
+    W --> J["engine.ts and store.ts"]
+    J -->|"map worker"| P["New CLI process in print mode"]
+    A -->|"Normal startup"| B["main.tsx and setup.ts"]
+    P --> B
+    B -->|"Interactive"| C["screens/REPL.tsx"]
+    B -->|"Headless"| D["cli/print.ts and QueryEngine.ts"]
+    C --> Q["query.ts"]
+    D --> Q
+    Q --> S["services/api/claude.ts"]
+    S -->|"Tool requests"| T["Tool scheduling and permission checks"]
+    T -->|"Results"| Q
 ```
 
 Registries assembled at bootstrap and consumed by the loop:
@@ -34,25 +41,9 @@ The interactive `App` supplies diff views via `DiffHost`. The command chooses th
 
 ## The feature-flag system
 
-`feature('NAME')` is imported from `bun:bundle` — a **compile-time macro**. At
-bundle time it is replaced with `true`/`false` based on the `--feature=NAME`
-flags passed to `bun build`, and disabled branches are dead-code-eliminated.
+The [build script](../scripts/build.ts) supplies enabled names to Bun. The `feature()` macro from `bun:bundle` selects branches at compile time. An enabled runtime import must resolve during bundling. Erased type imports can still leave TypeScript diagnostics. See [build variants and current membership](../FEATURES.md).
 
-```mermaid
-flowchart LR
-    SRC["src/*.ts<br/>feature('X') call sites"] --> B["scripts/build.ts"]
-    B -->|defaultFeatures| S["./cli<br/>5 default flags"]
-    B -->|fullExperimentalFeatures| D["./cli-dev<br/>49 flags"]
-    B -->|"--feature=X"| C["custom"]
-    style S fill:#064e3b,stroke:#22c55e,color:#fff
-    style D fill:#3b0764,stroke:#8b5cf6,color:#fff
-```
-
-- The macro **must** appear as the direct condition of an `if`/ternary.
-- An enabled flag whose gated `require()` targets a missing file breaks the
-  build — this is the failure mode the reconstruction work resolves.
-- Type-only imports (`import type { … }`) of missing modules are erased by Bun
-  and do **not** break the build.
+The workflow command runs independently of `WORKFLOW_SCRIPTS`. A successful build alone cannot verify optional services or native integrations.
 
 ## Subsystems
 
@@ -70,24 +61,9 @@ flowchart LR
 
 ## Model & provider resolution
 
-`fexor-code` always speaks Anthropic Messages internally. The **provider** is
-decided only by `CLAUDE_CODE_USE_*` env vars (not by `ANTHROPIC_BASE_URL`), which
-has important consequences for third-party endpoints.
+The [transport selector](../src/utils/model/providers.ts) checks SDK and adapter switches in order. The fallback transport is called `firstParty` internally. A custom base URL can still send Messages requests to a different service on that path.
 
-```mermaid
-flowchart TD
-    REQ["request (Anthropic Messages)"] --> P{getAPIProvider}
-    P -->|"CLAUDE_CODE_USE_OPENAI"| CODEX["codex-fetch-adapter<br/><sub>→ OpenAI Responses</sub>"]
-    P -->|"CLAUDE_CODE_USE_NVIDIA"| NVIDIA["nvidia-chat-adapter<br/><sub>→ NVIDIA Chat Completions</sub>"]
-    P -->|"bedrock / vertex / foundry"| CLOUD["cloud SDK"]
-    P -->|"else (incl. 3P base URL)"| FP["'firstParty' path<br/><sub>native Anthropic body</sub>"]
-    FP --> EP{base URL}
-    EP -->|api.anthropic.com| ANT["Anthropic"]
-    EP -->|direct provider| THREEP["DeepSeek / Refuseless / Qwen"]
-    EP -->|launcher loopback| PROXY["Local repair and replay proxy"]
-    PROXY -->|18788| RF["Refuseless Fast"]
-    PROXY -->|18789| DS["Official DeepSeek Flash"]
-```
+The Flash wrappers select a profile and endpoint, usually through a local proxy. [Provider capabilities](../src/utils/providerCapabilities.ts) recognize the official hostnames or a profile-marked loopback. Identify the active service using the profile and upstream route. A transport label or model family alone cannot establish billing identity.
 
 ### Web search
 
@@ -109,33 +85,13 @@ flowchart TD
 
 ### Context window
 
-Resolved in `utils/context.ts:getContextWindowForModel`, in precedence order:
+[Context resolution](../src/utils/context.ts) checks a positive `CLAUDE_CODE_MAX_CONTEXT_TOKENS` override first. Both Flash launchers set a client budget of 1,048,576 tokens. The separate compaction window controls when the harness tries to reclaim space. Neither setting guarantees how long a provider retains a prefix.
 
-1. `CLAUDE_CODE_MAX_CONTEXT_TOKENS` — **honored in external builds** (patched; was `ant`-only). Client-side budgeting value; never sent to a provider.
-2. `[1m]` model-suffix → 1,000,000 (stripped from the model id before the wire).
-3. GPT-5.4 special case → 1,050,000.
-4. Known native 1M Claude models, including Claude Sonnet 5, Sonnet 4.6, Opus 4.6, and Opus 4.8 → 1,000,000 without a beta header.
-5. Cached provider model capabilities, when available.
-6. Otherwise → **200,000 default** for unknown models.
-
-> Third-party 1M models (DeepSeek, Qwen) are unknown to the table and would
-> default to 200K — so the launchers set `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to the
-> provider's true window (1,048,576 for DeepSeek-V4.1-Flash 1214, 1,000,000 for
-> Qwen) instead of relying on `[1m]`, which would inject the Anthropic-only
-> `context-1m` beta those endpoints reject.
+Outside those profiles, resolution can use the `[1m]` suffix, model-specific rules, cached input limits and eligible beta or internal overrides. The final fallback is 200,000 tokens.
 
 ### Output tokens
 
-`getModelMaxOutputTokens` keys off the canonical model name; `CLAUDE_CODE_MAX_OUTPUT_TOKENS`
-overrides up to the per-model upper limit. Claude Sonnet 5 is configured as
-32K default / 128K upper, and Opus 4.7/4.8 were patched to 64K/128K
-(previously capped at 32K).
-
-The NVIDIA adapter performs a second provider-side clamp. Hosted GLM-5.2 uses a
-16,384-token default and a 32,768-token maximum. DeepSeek V4-Pro, DeepSeek
-V4-Flash, and MiniMax M3 are capped at 16,384. The two DeepSeek profiles send
-`reasoning_effort=max`; MiniMax M3 sends
-`chat_template_kwargs.thinking_mode=adaptive`, its strongest automatic mode.
+The [Flash profile guide](FLASH-CACHE.md#credentials-and-profile-settings) lists the launcher defaults for output and thinking. Check `getModelMaxOutputTokens` in [context resolution](../src/utils/context.ts) and the active adapter for further model-specific limits. Other adapters can impose different caps.
 
 ### Flash request lifecycle
 
@@ -160,12 +116,9 @@ retry with both fields removed, and only a successful retry latches the model
 for the rest of the process. Rejected `output_config.format` / `task_budget`
 keys are not misclassified.
 
-### GPT/Codex
+### Other adapters
 
-The adapter targets the Codex Responses backend (OAuth-only), maps `max` effort →
-`xhigh` (gpt-5.4/5.5), and reconstructs streamed tool-call deltas. Known gaps:
-tool-result images are dropped, and a specific tool can't be force-selected
-(`tool_choice` degrades to `auto`).
+The source tree includes adapters outside the two Flash wrappers. Inspect the transport selector and the matching adapter for supported effort levels, tool choices and image handling. Flash loopback tests cover the two named profiles only.
 
 ---
 

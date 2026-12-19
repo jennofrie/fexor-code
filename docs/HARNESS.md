@@ -1,6 +1,6 @@
 # Fexor Code harness and verification
 
-The [workflow runner](WORKFLOWS.md) and recovery checks below use `530922a` as their baseline. Earlier December 19 work covers the execution and review changes in `daaf0fb9`, provider cache handling in `168a071f` and Windows startup in `05c66e27`. The original comparison point is `0481a87`. See [Flash profiles and caching](FLASH-CACHE.md) for commands, credential lookup and billing limits. The fork’s release line remains 2.1.312. Local tests establish neither upstream parity nor live provider performance.
+The [workflow runner](WORKFLOWS.md) and recovery checks compare [`acc3606`](https://github.com/jennofrie/fexor-code/commit/acc3606f3848422db224ea59168787f4fc13d397) to `530922a`. Earlier December 19 work covers the execution and review changes in `daaf0fb9`, provider cache handling in `168a071f` and Windows startup in `05c66e27`. The original comparison point is `0481a87`. See [Flash profiles and caching](FLASH-CACHE.md) for commands, credential lookup and billing limits. The fork’s release line remains 2.1.312. Local tests establish neither upstream parity nor live provider performance.
 
 ## Operating the harness
 
@@ -45,7 +45,7 @@ For the earlier Flash rollout, both binaries built on macOS, Ubuntu and Windows 
 
 ## Workflow and recovery verification
 
-On macOS with Bun 1.3.11 the isolated `530922a` baseline passed 185 tests in 29 files. The updated suite passed 196 tests in 31 files. Python passed 19 proxy checks. The stable and full development binaries built and booted. TypeScript still exited 2 with 1,468 diagnostics on both copies and no new normalized diagnostic. Dependency-cruiser reported 6,608 violations on each with no new directed violation after temporary build shims were removed.
+On macOS with Bun 1.3.11 the isolated `530922a` baseline passed 185 tests in 29 files. The `acc3606` suite passed 196 tests in 31 files. Python passed 19 proxy checks. The stable and full development binaries built and booted. TypeScript still exited 2 with 1,468 diagnostics on both copies and no new normalized diagnostic. Dependency-cruiser reported 6,608 violations on each with no new directed violation after temporary build shims were removed.
 
 | Check | Observed result |
 | --- | --- |

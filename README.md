@@ -1,6 +1,8 @@
 <div align="center">
 
-<h1><img src="assets/fexor-code.svg" alt="Fexor Code by Profexor" width="1024" /></h1>
+# Fexor Code
+
+<img src="assets/fexor-terminal.jpg" alt="Fexor Code startup in a dark terminal against a castle in the fog. The welcome panel shows the Refuseless Flash profile and the fexor-c0de working directory." width="1024" />
 
 A terminal coding assistant for macOS, Ubuntu and Windows 11.
 
@@ -9,6 +11,8 @@ A terminal coding assistant for macOS, Ubuntu and Windows 11.
 </div>
 
 Fexor Code runs a streaming tool loop, coordinates subagents and lets you review changes in the terminal. The `fexor-c0de` command uses **Refuseless DeepSeek V4.1 Flash 1214 Fast Abliterated** by default. Choose `deepseek` to use the official DeepSeek service.
+
+The screenshot shows the actual `fexor-c0de` launcher. Its welcome panel still says **Free Code**. The project name is **Fexor Code**.
 
 ## Start a session
 
@@ -78,9 +82,9 @@ On Windows, add the checkout's `windows` directory to your user PATH and open a 
 
 Open `/diff`, select a file and press **Tab** to focus Ask. Press **Enter** to attach the patch to your draft. You can edit the question before sending it.
 
-![Terminal preview of the bundled workflow plan in the diff viewer with Enter attach highlighted](assets/diff-preview.svg)
+![The running diff viewer shows twelve added lines from the bundled workflow example and the Enter attach shortcut.](assets/fexor-diff.jpg)
 
-*Excerpt from the offline diff viewer using [the example workflow](trials/workflow-local.json) as a new file.*
+*The CLI is reviewing [the example workflow](trials/workflow-local.json) staged in a disposable Git repository.*
 
 See the [harness guide](docs/HARNESS.md) for runtime switches, queue behavior, fixtures and known test gaps. The [optional coding verification contract](docs/VERIFICATION_CONTRACT.md) is separate from the default tool loop.
 
@@ -88,7 +92,19 @@ See the [harness guide](docs/HARNESS.md) for runtime switches, queue behavior, f
 
 Use `workflow` for independent, read-only analysis. A plan can filter, deduplicate and combine inputs locally, then distribute the remaining items across model workers. The default is four active workers per run, configurable from 1 to 16. A local journal preserves confirmed answers. A worker interrupted before confirmation requires an explicit retry decision.
 
-![The workflow restart test reused 45 confirmed results and ran the remaining 19 items and preserved result order](assets/workflow-resume.svg)
+```mermaid
+flowchart TD
+    A["Resume a saved plan"] --> B{"Plan and profile match?"}
+    B -->|No| C["Start a new run with a new ID"]
+    B -->|Yes| D{"Unconfirmed attempts?"}
+    D -->|Yes| E["Check provider usage before retrying"]
+    E -->|"Explicit retry"| F["Validate saved answers"]
+    D -->|No| F
+    F -->|"Valid"| G["Reuse completed items"]
+    F -->|"Damaged result"| C
+    G --> H["Run remaining items within budget"]
+    H --> I["Return results in input order"]
+```
 
 The [restart test](src/services/workflows/engine.test.ts) simulates 64 items. It interrupts the run after 45 confirmed results, resumes the other 19 and checks the order of all 64 answers.
 
@@ -104,9 +120,16 @@ This returns `src/a.ts, src/b.ts` with zero model calls. See [workflow plans and
 
 Use `/cost` to see **cached input, uncached input and estimated cost**. A new turn still sends history. Both services decide which matching prefixes qualify for a discount. Cached tokens can still incur charges.
 
-![The profile proxy can replay a saved reply or send a request to the provider. The example shows 800 cached tokens followed by a local replay.](assets/flash-routing.svg)
+```mermaid
+flowchart LR
+    A["Flash request"] --> B{"Profile proxy"}
+    B -->|"Completed match"| C["Replay locally"]
+    B -->|"Still in flight"| D["Wait for the owner"]
+    B -->|"New request"| E["Selected provider"]
+    E --> F["Report fresh and cached tokens"]
+```
 
-The [offline cost fixture](trials/cache.ts) shows the same 800 cached tokens twice. The first line records provider usage. The second is a local replay of that reply, so Fexor counts the estimated charge once.
+The [offline cost fixture](trials/cache.ts) shows the same 800 cached tokens twice. The first line records simulated provider usage. The second is a local replay of that reply, so Fexor counts the estimated charge once.
 
 Fexor keeps earlier text blocks and MCP tool order stable. The local proxy combines identical concurrent requests and replays up to 32 completed responses for up to 10 minutes by default. Both profiles default to conservative recovery. Opting into `FEXOR_RECOVERY_MODE=compatibility` permits one replacement after a qualifying early cutoff or unhinted HTTP 500. A second generation can cost money.
 
@@ -124,7 +147,7 @@ bun test src/services/workflows/engine.test.ts
 python3 -B trials/workflow_loopback.py  # Unix launcher after a full build
 ```
 
-The macOS run passed **196 Bun tests** and **19 proxy tests**. Both compiled Flash profiles passed the loopback checks using dummy credentials. The prior Ubuntu suite recorded a Bubblewrap failure. Native Windows and Ubuntu still need this revision tested. See [verification details](docs/HARNESS.md#workflow-and-recovery-verification). Live billing and realized savings remain unverified.
+The [tested harness revision](https://github.com/jennofrie/fexor-code/commit/acc3606f3848422db224ea59168787f4fc13d397) passed **196 Bun tests** and **19 proxy tests** on macOS. Both compiled Flash profiles passed the loopback checks using dummy credentials. The prior Ubuntu suite recorded a Bubblewrap failure. Native Windows and Ubuntu still need this revision tested. See [verification details](docs/HARNESS.md#workflow-and-recovery-verification). Live billing and realized savings remain unverified.
 
 ## Search, context and voice
 
@@ -159,6 +182,8 @@ Fexor Code is an independent, source-available fork based on the Claude Code sou
 - [Contributing and build workflow](CONTRIBUTING.md)
 - [Security reporting and credential handling](SECURITY.md)
 - [Release history](CHANGELOG.md)
-- [Historical 2.1.309 comparison](docs/UPSTREAM-2.1.309-DELTA.md)
+- [Guide for returning contributors and coding agents](docs/agents/domain.md)
+
+Both screenshots show excerpts of live terminal output captured from the [December harness build](https://github.com/jennofrie/fexor-code/commit/acc3606f3848422db224ea59168787f4fc13d397) with an isolated profile and networking blocked. The captured ANSI stream was rendered in xterm.js with a gold palette over [Phil Hearing’s castle photograph](https://unsplash.com/photos/a-black-and-white-photo-of-a-castle-on-a-foggy-day-tQ56NqE_d0o) under the [Unsplash License](https://unsplash.com/license).
 
 The [license](LICENSE) covers only original contributions controlled by Profexor. Upstream material and dependencies retain their own terms. The repository carries no warranty.

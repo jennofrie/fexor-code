@@ -1,28 +1,23 @@
 # AGENTS.md — Fexor Code workspace guide
 
-Instructions for coding agents (Codex / GPT, Kimi CLI, and other non-Claude
-agents) working in this repository. This mirrors [CLAUDE.md](CLAUDE.md); for
-humans, start with [README.md](README.md).
+Workspace guidance for coding agents. See [CLAUDE.md](CLAUDE.md) for the coding discipline and [README.md](README.md) for setup.
 
-## What this repo is
+## Current checkout
 
-`fexor-code` is a clean, buildable Bun/TypeScript fork of Anthropic's Claude Code
-CLI, reconstructed from the publicly-exposed source snapshot — telemetry
-stripped, prompt-level guardrails removed, experimental feature flags unlocked,
-and **13 previously-broken flags reconstructed**. Tracks upstream **2.1.312**
-(2026-10-29) with bounded-context ports and red-team-safe launcher defaults.
-See [README.md](README.md) and [docs/UPSTREAM-2.1.309-DELTA.md](docs/UPSTREAM-2.1.309-DELTA.md).
+Fexor Code is Profexor’s Bun/TypeScript terminal harness. The repository is `jennofrie/fexor-code`. The command `fexor-c0de` uses a zero and defaults to Refuseless Fast. `fexor-c0de deepseek` selects official DeepSeek. Direct legacy launchers default to DeepSeek.
+
+Read the [project map](docs/agents/domain.md) when picking up a task. It links each subsystem to its code and tests. Use [README.md](README.md) for installation and [FEATURES.md](FEATURES.md) for build membership. The version in `package.json` identifies the fork’s release line. Use the Git revision to identify a checkout.
 
 ## Build & run
 
 | Task           | Command                                     |
 | -------------- | ------------------------------------------- |
-| Install deps   | `bun install`                               |
+| Install deps   | `bun install --frozen-lockfile`                               |
 | Stable build   | `bun run build` → `./cli` (5 default flags) |
 | Full dev build | `bun run build:dev:full` → `./cli-dev`      |
 | Custom flags   | `bun run ./scripts/build.ts --feature=FLAG` |
 
-Full build ~4 s. Binaries are git-ignored.
+The Flash wrappers run the full development build. Binaries are git-ignored.
 
 ## Orientation
 
@@ -44,7 +39,7 @@ resolve cascading siblings, then add the flag to `fullExperimentalFeatures` in
 - Simplicity first; surgical changes; match existing style.
 - No telemetry, no callbacks home. Never commit `.env*`, keys, or tokens.
 - Do not commit `tmp/`, `.env*`, or `graphify-out/`.
-- One launcher: `fexor-launch.sh` (profiles `deepseek` default, `refuseless`; DeepSeek V4.1 Flash with vision only). It appends `prompts/autonomy-system-prompt.md` unless `FEXOR_AUTONOMY_PROMPT=0` and sources `scripts/fexor-launcher-env.inc.sh` (Windows: `windows/launch-deepseek.ps1` + `windows/fexor-launcher-env.ps1`). Test: `bun test scripts/fexorLaunch.test.ts`.
+- Launchers and profile settings are documented in [Flash profiles](docs/FLASH-CACHE.md). Unix uses `fexor-launch.sh` and Windows uses `windows/launch-deepseek.ps1`. The Unix launcher appends `prompts/autonomy-system-prompt.md` by default. For launcher changes run `bun test scripts/fexorLaunch.test.ts`.
 
 ---
 

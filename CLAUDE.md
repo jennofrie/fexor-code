@@ -3,28 +3,23 @@
 Guidance for AI coding agents (Claude Code and others) working in this repository.
 For humans, start with [README.md](README.md).
 
-## What this repo is
+## Current checkout
 
-`fexor-code` is a clean, buildable Bun/TypeScript fork of Anthropic's Claude Code
-CLI, reconstructed from the publicly-exposed source snapshot. Telemetry is
-stripped, prompt-level guardrails removed, and experimental feature flags are
-unlocked — including **13 flags reconstructed** from missing source files.
-Tracks upstream **2.1.312** (2026-10-29) with bounded-context ports and
-red-team-safe launcher defaults. See [README.md](README.md),
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), and
-[docs/UPSTREAM-2.1.309-DELTA.md](docs/UPSTREAM-2.1.309-DELTA.md).
+Fexor Code is Profexor’s Bun/TypeScript terminal harness. The repository is `jennofrie/fexor-code`. The command `fexor-c0de` uses a zero and defaults to Refuseless Fast. `fexor-c0de deepseek` selects official DeepSeek. Direct legacy launchers default to DeepSeek.
+
+Read the [project map](docs/agents/domain.md) when picking up a task. It links each subsystem to its code and tests. Use [README.md](README.md) for installation and [FEATURES.md](FEATURES.md) for build membership. The version in `package.json` identifies the fork’s release line. Use the Git revision to identify a checkout.
 
 ## Build & run
 
 | Task            | Command                                                         |
 | --------------- | --------------------------------------------------------------- |
-| Install deps    | `bun install`                                                   |
+| Install deps    | `bun install --frozen-lockfile`                                                   |
 | Stable build    | `bun run build` → `./cli` (5 default flags)                     |
-| Full dev build  | `bun run build:dev:full` → `./cli-dev` (all experimental flags) |
+| Full dev build  | `bun run build:dev:full` → `./cli-dev` (curated flags) |
 | Custom flags    | `bun run ./scripts/build.ts --feature=FLAG`                     |
 | Run from source | `bun run dev`                                                   |
 
-A full build is ~4 seconds. Binaries (`cli`, `cli-dev`, `dist/`) are git-ignored.
+The Flash wrappers run the full development build. Binaries (`cli`, `cli-dev`, `dist/`) are git-ignored.
 Builds write each executable to a same-directory temporary file, set its mode,
 and atomically rename it over the destination only after a successful bundle.
 An interrupted or failed rebuild therefore leaves the prior runnable binary in
@@ -77,27 +72,13 @@ verify step for each.
 - Conventional Commits (`feat:`, `fix:`, `chore:`, `docs:`).
 - ESM with `.js` import specifiers resolving to `.ts`/`.tsx`; tools via `buildTool`; Zod v4.
 - No telemetry, no callbacks home. Never commit `.env*`, keys, tokens, or `tmp/`.
-- One launcher: `fexor-launch.sh` (profiles `deepseek` default, `refuseless`; DeepSeek V4.1 Flash with vision only). It appends `prompts/autonomy-system-prompt.md` unless `FEXOR_AUTONOMY_PROMPT=0` and sources `scripts/fexor-launcher-env.inc.sh` (Windows: `windows/launch-deepseek.ps1` + `windows/fexor-launcher-env.ps1`). Test: `bun test scripts/fexorLaunch.test.ts`.
+- Launchers and profile settings are documented in [Flash profiles](docs/FLASH-CACHE.md). Unix uses `fexor-launch.sh` and Windows uses `windows/launch-deepseek.ps1`. The Unix launcher appends `prompts/autonomy-system-prompt.md` by default. For launcher changes run `bun test scripts/fexorLaunch.test.ts`.
 
 ## Agent skills
 
-This repo is wired for Matt Pocock's engineering skills. Three files govern how they behave here:
+- For issues and pull requests, see [issue tracker](docs/agents/issue-tracker.md). Check [triage labels](docs/agents/triage-labels.md) before assigning a role.
+- For domain terms, see [CONTEXT.md](CONTEXT.md). For module boundaries, consult [the architecture guide](docs/ARCHITECTURE.md) and [dependency rules](.dependency-cruiser.cjs). Compare graph results against the same base after builds finish.
 
-### Issue tracker
-
-Issues live in GitHub at `jennofrie/fexor-code` (via `gh` CLI). See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Five canonical roles map 1:1 to GitHub labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context layout: `CONTEXT.md` + `docs/adr/` at the repo root, created lazily by `/domain-modeling`. See `docs/agents/domain.md`.
-
-### Module boundaries
-
-Packages are deep modules — see `src/packages/README.md` before adding or importing one. _(Not yet present; scaffolded in Phase 2 module extraction. `lint:boundaries` runs dependency-cruiser in report-only mode meanwhile.)_
 
 ---
 

@@ -1,7 +1,6 @@
 # Contributing to Fexor Code
 
-Thanks for your interest. The highest-value contributions right now are
-**reconstructing broken feature flags** and improving provider fidelity.
+Start with the [project map](docs/agents/domain.md) to locate the active launcher, subsystem and tests. Check the exact revision and keep changes focused on the task.
 
 ## Testing harness changes
 
@@ -23,26 +22,13 @@ For provider or proxy changes, rerun the [offline checks](docs/FLASH-CACHE.md#of
 
 ## The reconstruction workflow
 
-The leaked snapshot is missing source files for many `feature('FLAG')` flags.
-Restoring one follows a tight, verifiable loop:
+Some optional branches refer to modules missing from the source snapshot. The [build guide](FEATURES.md) lists the flags in each build.
 
-```mermaid
-flowchart LR
-    A["Pick a broken flag<br/><sub>see FEATURES.md</sub>"] --> B["Read the call sites<br/><sub>exact exports / signatures</sub>"]
-    B --> C["Write the missing file(s)<br/><sub>match the contract; reuse helpers</sub>"]
-    C --> D{"bun run ./scripts/build.ts<br/>--dev --feature=FLAG"}
-    D -->|"resolve error"| E["create cascade file"] --> D
-    D -->|"clean"| F["add to fullExperimentalFeatures<br/><sub>scripts/build.ts</sub>"]
-    F --> G["build:dev:full + boot + smoke"]
-```
-
-1. **Pick a flag** from the broken list in [FEATURES.md](FEATURES.md).
-2. **Read the consumers** first. `feature('X')`-gated `require()` sites tell you the exact module path, exported symbol names, and signatures you must satisfy. A wrong export name or path breaks the bundle.
-3. **Write the minimum correct code.** Reuse existing helpers/backends rather than reimplementing. No new dependencies unless unavoidable. No speculative configuration.
-4. **Verify in isolation:** `bun run ./scripts/build.ts --dev --feature=YOUR_FLAG`. A clean `Built ./cli-dev` means it resolves. Expect **cascades** — an existing consumer may import a *sibling* file that's also missing; create those too.
-5. **Ship it:** add the flag to `fullExperimentalFeatures` in `scripts/build.ts`, then `bun run build:dev:full` and boot-check (`./cli-dev --version`). Smoke-test any non-interactive surface (e.g. `./cli-dev ps`, `./cli-dev list`).
-
-> `feature('X')` is a `bun:bundle` macro and **must be the direct condition of an `if`/ternary** — never inside a larger boolean expression (`feature('X') && y` fails to bundle).
+1. Locate the gated imports and consumers in the current checkout. Check whether another path already implements the requested behavior.
+2. Match the required exports and call signatures. Cover the intended behavior and failure cases with a focused fixture.
+3. In a disposable checkout, run `bun run ./scripts/build.ts --dev --feature=YOUR_FLAG`. This writes `cli-dev` with the default set plus the requested flag. A successful bundle establishes import resolution only.
+4. For a feature intended for the full build, update `fullExperimentalFeatures` in `scripts/build.ts` and the [build guide](FEATURES.md).
+5. Run `bun run build:dev:full`, check `./cli-dev --version` and run the focused fixture. Finish builds before comparing TypeScript or dependency graphs because bundling temporarily creates import shims.
 
 ## Conventions
 
@@ -60,7 +46,7 @@ flowchart LR
 
 ## Security
 
-Never commit `.env*`, API keys, or tokens (they are git-ignored). See [SECURITY.md](SECURITY.md).
+Keep `.env*`, API keys and tokens out of commits, fixtures and logs. See [SECURITY.md](SECURITY.md).
 
 ---
 

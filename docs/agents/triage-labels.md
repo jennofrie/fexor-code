@@ -1,13 +1,13 @@
-# Triage Labels
+# Issue triage
 
-The skills speak in terms of five canonical triage roles. This file maps those roles to the actual label strings used in this repo's GitHub issue tracker (`jennofrie/fexor-code`).
+Check available labels with `gh label list --repo jennofrie/fexor-code --limit 100`. The names below are proposed roles. Some may be absent from the live repository.
 
-| Label in mattpocock/skills | Label in our tracker | Meaning                                  |
-| -------------------------- | -------------------- | ---------------------------------------- |
-| `needs-triage`             | `needs-triage`       | Maintainer needs to evaluate this issue  |
-| `needs-info`               | `needs-info`         | Waiting on reporter for more information |
-| `ready-for-agent`          | `ready-for-agent`    | Fully specified, ready for an AFK agent  |
-| `ready-for-human`          | `ready-for-human`    | Requires human implementation            |
-| `wontfix`                  | `wontfix`            | Will not be actioned                     |
+| Role | Meaning |
+| --- | --- |
+| `needs-triage` | Awaiting maintainer evaluation |
+| `needs-info` | Awaiting details from the reporter |
+| `ready-for-agent` | Fully specified for an agent |
+| `ready-for-human` | Requires human implementation |
+| `wontfix` | No action planned |
 
-When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table. Labels are created on demand via `gh label create <name>` the first time they are applied.
+For a missing label, describe the role in the triage notes. Keep label creation separate from issue review.

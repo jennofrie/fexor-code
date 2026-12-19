@@ -30,6 +30,8 @@ AWS, Google) — report those to their respective vendors.
 - If a secret is ever committed, treat it as compromised: rotate it immediately,
   then scrub history. Do not rely on a later deletion commit alone.
 
+Persistent workflows save plaintext worker answers and attempt state under the selected profile. Use `--no-session-persistence` on `workflow run` for in-memory work. Keep journals and private output out of bug reports. See [workflow storage](docs/WORKFLOWS.md#recover-after-an-interruption).
+
 ## Supply-chain hygiene
 
 - Install with `bun install --frozen-lockfile` so `bun.lock` is the source of truth.

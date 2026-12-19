@@ -9,7 +9,7 @@
 | `fexor-c0de` or `fexor-c0de refuseless` | `https://api.refuseless.com/v1/messages` | `deepseek-v4.1-flash-abliterated-fast` | 18788 |
 | `fexor-c0de deepseek` | `https://api.deepseek.com/anthropic/v1/messages` | `deepseek-flash` | 18789 |
 
-Both target the December 1214 generation. The Refuseless profile selects its Fast Abliterated tier. The official profile uses the [DeepSeek model alias](https://api-docs.deepseek.com/quick_start/pricing/). `[1m]` is a local context setting. Keep a conversation on one provider, model and effort where possible. The services maintain independent caches and balances.
+Refuseless selects its Fast Abliterated tier. The launcher pins the identifier shown above. The service controls the underlying release. The official profile uses the [DeepSeek model alias](https://api-docs.deepseek.com/quick_start/pricing/). `[1m]` is a local context setting. Keep a conversation on one provider, model and effort where possible. The services maintain independent caches and balances.
 
 In a checkout, run `./fexor-c0de` on macOS and Ubuntu or `.\windows\fexor-c0de.cmd` in PowerShell. Append `--version` to check startup without inference. Legacy `fexor-launch.sh` and direct `windows/launch-deepseek.ps1` invocations retain their original DeepSeek default. `FEXOR_PROFILE` can override the new command's default. An explicit leading provider name wins.
 
