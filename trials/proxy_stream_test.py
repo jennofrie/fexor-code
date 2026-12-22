@@ -4,6 +4,7 @@ import io
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
+import socket
 import threading
 import unittest
 from pathlib import Path
@@ -445,6 +446,215 @@ class StreamingRepairTest(unittest.TestCase):
             self.assertEqual(flight.result[0], 502)
             self.assertFalse(proxy._FLIGHTS)
 
+    def _pair_opener(self, sockets):
+        class PairConnection(http.client.HTTPConnection):
+            def connect(self):
+                self.sock = sockets.pop(0)
+
+        class PairHandler(proxy._RecoveringHTTPHandler):
+            def http_open(self, req):
+                return self.do_open(PairConnection, req)
+
+        return proxy.build_opener(PairHandler)
+
+    def test_early_http_error_recovered_during_broken_pipe_upload(self):
+        body = b"x" * (4 * 1024 * 1024)
+        for code, reply, expect_headers in (
+            (
+                429,
+                b"HTTP/1.1 429 Too Many Requests\r\nRetry-After: 4\r\nContent-Type: application/json\r\nContent-Length: 16\r\nConnection: close\r\n\r\n{\"error\":\"slow\"}",
+                {"retry-after": "4"},
+            ),
+            (
+                504,
+                b"HTTP/1.1 504 Gateway Timeout\r\nContent-Type: application/json\r\nContent-Length: 19\r\nConnection: close\r\n\r\n{\"error\":\"timeout\"}",
+                {"x-should-retry": "false"},
+            ),
+        ):
+            proxy._FLIGHTS.clear()
+            c, s = socket.socketpair()
+            sockets = [c]
+            opener = self._pair_opener(sockets)
+
+            def server(sock=s, payload=reply):
+                try:
+                    sock.recv(1024)
+                    sock.sendall(payload)
+                finally:
+                    sock.close()
+
+            t = threading.Thread(target=server)
+            t.start()
+            old_upstream = proxy.CONFIG.upstream
+            proxy.CONFIG.upstream = "http://example.invalid"
+            try:
+                with patch.object(proxy, "_OPENER", opener):
+                    status, ctype, extra, chunks = proxy._stream_forward_once(
+                        "/v1/messages", body, {}, {"Read"}
+                    )
+                self.assertEqual(status, code)
+                self.assertEqual(ctype, "application/json")
+                self.assertEqual(extra, expect_headers)
+                self.assertIn(b"error", b"".join(chunks))
+                self.assertFalse(sockets)
+                self.assertFalse(proxy._FLIGHTS)
+            finally:
+                proxy.CONFIG.upstream = old_upstream
+                t.join(timeout=2)
+
+    def test_pre_delivery_broken_pipe_retries_once_then_succeeds(self):
+        body = b"x" * (4 * 1024 * 1024)
+        sse_ok = b"".join(messages(
+            event("message_start", {"type": "message_start", "message": {"id": "msg"}}),
+            text_group("ok"),
+            event("message_delta", {"delta": {"stop_reason": "end_turn"}}),
+            event("message_stop", {"type": "message_stop"}),
+        ))
+        c1, s1 = socket.socketpair()
+        c2, s2 = socket.socketpair()
+        sockets = [c1, c2]
+        opener = self._pair_opener(sockets)
+
+        def drop_mid_upload():
+            try:
+                s1.recv(1024)
+            finally:
+                s1.close()
+
+        def serve_ok():
+            try:
+                buf = b""
+                while b"\r\n\r\n" not in buf:
+                    chunk = s2.recv(65536)
+                    if not chunk:
+                        break
+                    buf += chunk
+                head, rest = buf.split(b"\r\n\r\n", 1)
+                expected = 0
+                for line in head.split(b"\r\n"):
+                    if line.lower().startswith(b"content-length:"):
+                        expected = int(line.split(b":", 1)[1].strip())
+                remaining = expected - len(rest)
+                while remaining > 0:
+                    chunk = s2.recv(min(65536, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                s2.sendall(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                    + sse_ok
+                )
+            finally:
+                s2.close()
+
+        t1 = threading.Thread(target=drop_mid_upload)
+        t2 = threading.Thread(target=serve_ok)
+        t1.start()
+        t2.start()
+        old_upstream = proxy.CONFIG.upstream
+        proxy.CONFIG.upstream = "http://example.invalid"
+        try:
+            with patch.object(proxy, "_OPENER", opener), \
+                    patch.object(proxy, "PRE_DELIVERY_RETRY_DELAY", 0.0):
+                status, ctype, _, chunks = proxy._stream_forward_once(
+                    "/v1/messages", body, {}, {"Read"}
+                )
+            self.assertEqual((status, ctype), (200, "text/event-stream"))
+            out = decode(chunks)
+            self.assertEqual(out[2]["data"]["delta"]["text"], "ok")
+            self.assertFalse(sockets)
+        finally:
+            proxy.CONFIG.upstream = old_upstream
+            t1.join(timeout=2)
+            t2.join(timeout=2)
+
+    def test_persistent_pre_delivery_and_preconnect_errors_mark_retryable(self):
+        body = b"x" * (4 * 1024 * 1024)
+        pairs = [socket.socketpair(), socket.socketpair()]
+        sockets = [c for c, _ in pairs]
+        opener = self._pair_opener(sockets)
+
+        def drop(sock):
+            try:
+                sock.recv(1024)
+            finally:
+                sock.close()
+
+        threads = [threading.Thread(target=drop, args=(s,)) for _, s in pairs]
+        for t in threads:
+            t.start()
+        old_upstream = proxy.CONFIG.upstream
+        proxy.CONFIG.upstream = "http://example.invalid"
+        try:
+            with patch.object(proxy, "_OPENER", opener), \
+                    patch.object(proxy, "PRE_DELIVERY_RETRY_DELAY", 0.0):
+                status, _, extra, _ = proxy._stream_forward_once(
+                    "/v1/messages", body, {}, {"Read"}
+                )
+            self.assertEqual(status, 502)
+            self.assertEqual(extra, {"x-should-retry": "true"})
+            self.assertFalse(sockets)
+            self.assertFalse(proxy._FLIGHTS)
+        finally:
+            proxy.CONFIG.upstream = old_upstream
+            for t in threads:
+                t.join(timeout=2)
+
+        for exc in (
+            proxy.URLError(ConnectionRefusedError(61, "refused")),
+            proxy.URLError(socket.gaierror(8, "dns")),
+            proxy._PreDeliveryError(BrokenPipeError(32, "Broken pipe")),
+        ):
+            with patch.object(proxy, "_open_upstream", side_effect=exc):
+                status, _, _, extra = proxy._forward("/v1/messages", b"{}", {})
+                self.assertEqual((status, extra), (502, {"x-should-retry": "true"}))
+                s_status, _, s_extra, _ = self.request()
+                self.assertEqual((s_status, s_extra), (502, {"x-should-retry": "true"}))
+
+    def test_post_send_reset_and_timeout_never_retry(self):
+        c, s = socket.socketpair()
+        sockets = [c]
+        opener = self._pair_opener(sockets)
+
+        def close_after_full_request():
+            try:
+                buf = b""
+                while b"{}" not in buf:
+                    chunk = s.recv(4096)
+                    if not chunk:
+                        break
+                    buf += chunk
+            finally:
+                s.close()
+
+        t = threading.Thread(target=close_after_full_request)
+        t.start()
+        old_upstream = proxy.CONFIG.upstream
+        proxy.CONFIG.upstream = "http://example.invalid"
+        try:
+            with patch.object(proxy, "_OPENER", opener) as mock_opener:
+                status, _, extra, _ = proxy._stream_forward_once(
+                    "/v1/messages", b"{}", {}, {"Read"}
+                )
+            self.assertEqual((status, extra), (502, {"x-should-retry": "false"}))
+            self.assertFalse(sockets)
+            self.assertFalse(proxy._FLIGHTS)
+        finally:
+            proxy.CONFIG.upstream = old_upstream
+            t.join(timeout=2)
+
+        for exc, expected_status in (
+            (TimeoutError("timed out"), 504),
+            (proxy.URLError(TimeoutError("timed out")), 504),
+            (ConnectionResetError(54, "reset"), 502),
+            (http.client.RemoteDisconnected("closed"), 502),
+        ):
+            with patch.object(proxy, "_OPENER") as mock_opener:
+                mock_opener.open.side_effect = exc
+                status, _, _, extra = proxy._forward("/v1/messages", b"{}", {})
+                self.assertEqual((status, extra), (expected_status, {"x-should-retry": "false"}))
+                self.assertEqual(mock_opener.open.call_count, 1)
+
 
 class LoopbackIntegrationTest(unittest.TestCase):
     def test_proxy_streams_before_upstream_finishes(self):
@@ -487,6 +697,13 @@ class LoopbackIntegrationTest(unittest.TestCase):
         proxy_thread = threading.Thread(target=proxy_server.serve_forever, daemon=True)
         proxy_thread.start()
         try:
+            connection = http.client.HTTPConnection("127.0.0.1", proxy_server.server_port, timeout=3)
+            connection.request("GET", "/health")
+            health = json.loads(connection.getresponse().read())
+            self.assertTrue(health["upload_recovery"])
+            self.assertEqual(health["dsml_repair_version"], 2)
+            connection.close()
+
             connection = http.client.HTTPConnection("127.0.0.1", proxy_server.server_port, timeout=3)
             connection.request("POST", "/v1/messages", json.dumps({
                 "stream": True,

@@ -40,6 +40,7 @@ import json
 import os
 import re
 import socket
+import ssl
 import sys
 import threading
 import time
@@ -49,7 +50,7 @@ from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPHandler, HTTPSHandler, Request, build_opener
 
 BAR = r"[｜|]"  # U+FF5C fullwidth bar or ASCII pipe
 MARKER = rf"</?{BAR}DSML{BAR}"
@@ -710,9 +711,111 @@ CONFIG = ProxyConfig()
 NO_RETRY_UPSTREAM_STATUSES = {504, 524}
 # Failures before the request reached the provider: nothing billed, retry is safe.
 SAFE_TO_RETRY_ERRORS = (ConnectionRefusedError, socket.gaierror)
+# Errors raised while writing the request (before all Content-Length bytes are
+# queued to the socket): either the upstream rejected the upload early with an
+# HTTP error or dropped the connection before receiving the complete request.
+PRE_DELIVERY_WRITE_ERRORS = (
+    BrokenPipeError,
+    ConnectionResetError,
+    ConnectionAbortedError,
+    ssl.SSLEOFError,
+)
+EARLY_RESPONSE_TIMEOUT = 2.0
+PRE_DELIVERY_RETRIES = 1
+PRE_DELIVERY_RETRY_DELAY = 0.25
 DEDUP_MAX_COMPLETED = 32
 
 Result = tuple[int, bytes, str, dict[str, str]]
+
+
+class _PreDeliveryError(URLError):
+    """Transport failure before the complete HTTP request could be delivered."""
+
+
+class _EarlyResponseMixin:
+    """Recover early HTTP error responses when an upstream closes mid-upload."""
+
+    def do_open(self, http_class: Any, req: Request, **http_conn_args: Any) -> Any:
+        host = req.host
+        if not host:
+            raise URLError("no host given")
+
+        h = http_class(host, timeout=req.timeout, **http_conn_args)
+        h.set_debuglevel(self._debuglevel)
+
+        headers = dict(req.unredirected_hdrs)
+        headers.update(req.headers)
+        headers["Connection"] = "close"
+        headers = {name.title(): val for name, val in headers.items()}
+
+        if req._tunnel_host:
+            tunnel_headers = {}
+            proxy_auth_hdr = "Proxy-Authorization"
+            if proxy_auth_hdr in headers:
+                tunnel_headers[proxy_auth_hdr] = headers[proxy_auth_hdr]
+                del headers[proxy_auth_hdr]
+            h.set_tunnel(req._tunnel_host, headers=tunnel_headers)
+
+        try:
+            r = None
+            try:
+                h.request(
+                    req.get_method(),
+                    req.selector,
+                    req.data,
+                    headers,
+                    encode_chunked=req.has_header("Transfer-encoding"),
+                )
+            except OSError as err:
+                sock = h.sock
+                tls_ready = not isinstance(
+                    h, http.client.HTTPSConnection
+                ) or isinstance(sock, ssl.SSLSocket)
+                if (
+                    isinstance(err, PRE_DELIVERY_WRITE_ERRORS)
+                    and sock is not None
+                    and tls_ready
+                ):
+                    try:
+                        sock.settimeout(EARLY_RESPONSE_TIMEOUT)
+                        r = h.getresponse()
+                    except (OSError, http.client.HTTPException):
+                        r = None
+                if r is None:
+                    if isinstance(err, PRE_DELIVERY_WRITE_ERRORS):
+                        raise _PreDeliveryError(err) from err
+                    raise URLError(err) from err
+            if r is None:
+                r = h.getresponse()
+            elif isinstance(req.timeout, (int, float)):
+                fp_sock = getattr(getattr(getattr(r, "fp", None), "raw", None), "_sock", None)
+                if fp_sock is not None:
+                    try:
+                        fp_sock.settimeout(req.timeout)
+                    except OSError:
+                        pass
+        except BaseException:
+            h.close()
+            raise
+
+        if h.sock:
+            h.sock.close()
+            h.sock = None
+
+        r.url = req.get_full_url()
+        r.msg = r.reason
+        return r
+
+
+class _RecoveringHTTPHandler(_EarlyResponseMixin, HTTPHandler):
+    pass
+
+
+class _RecoveringHTTPSHandler(_EarlyResponseMixin, HTTPSHandler):
+    pass
+
+
+_OPENER = build_opener(_RecoveringHTTPHandler, _RecoveringHTTPSHandler)
 
 
 def _error_body(message: str) -> bytes:
@@ -758,7 +861,17 @@ def _open_upstream(path: str, body: bytes, headers: dict[str, str]) -> Any:
     req = Request(
         _upstream_url(path), data=body, headers=_upstream_headers(headers), method="POST"
     )
-    return urlopen(req, timeout=CONFIG.upstream_timeout)
+    for attempt in range(PRE_DELIVERY_RETRIES + 1):
+        try:
+            return _OPENER.open(req, timeout=CONFIG.upstream_timeout)
+        except _PreDeliveryError as exc:
+            if attempt >= PRE_DELIVERY_RETRIES:
+                raise
+            log_line(
+                CONFIG.log_path,
+                f"upstream send interrupted before delivery ({exc.reason}); retrying once",
+            )
+            time.sleep(PRE_DELIVERY_RETRY_DELAY)
 
 
 def _request_trace(headers: Any) -> dict[str, str]:
@@ -769,25 +882,45 @@ def _request_trace(headers: Any) -> dict[str, str]:
     return {}
 
 
+def _http_error_result(exc: HTTPError) -> Result:
+    hdrs = exc.headers
+    extra = {k: hdrs[k] for k in ("retry-after", "x-should-retry") if hdrs and hdrs.get(k)}
+    if exc.code in NO_RETRY_UPSTREAM_STATUSES:
+        extra["x-should-retry"] = "false"
+    ctype = hdrs.get("content-type", "application/json") if hdrs else "application/json"
+    try:
+        raw = exc.read()
+    except (OSError, http.client.HTTPException):
+        raw = _error_body(f"proxy: upstream HTTP {exc.code}")
+        ctype = "application/json"
+    finally:
+        exc.close()
+    return exc.code, raw, ctype, extra
+
+
+def _transport_error_result(exc: Exception) -> Result:
+    if isinstance(exc, HTTPError):
+        return _http_error_result(exc)
+    reason = exc.reason if isinstance(exc, URLError) else exc
+    if isinstance(exc, _PreDeliveryError) or isinstance(reason, SAFE_TO_RETRY_ERRORS):
+        return (
+            502,
+            _error_body(f"proxy: upstream unreachable: {reason}"),
+            "application/json",
+            {"x-should-retry": "true"},
+        )
+    # Timeout or reset after the request was sent: the provider may still
+    # be running it, so tell the harness not to resend.
+    status = 504 if isinstance(reason, TimeoutError) else 502
+    return status, _error_body(f"proxy: {exc}"), "application/json", {"x-should-retry": "false"}
+
+
 def _forward(path: str, body: bytes, headers: dict[str, str]) -> Result:
     try:
         with _open_upstream(path, body, headers) as resp:
             return resp.status, resp.read(), resp.headers.get("content-type", "application/json"), _request_trace(resp.headers)
-    except HTTPError as exc:
-        hdrs = exc.headers
-        extra = {k: hdrs[k] for k in ("retry-after", "x-should-retry") if hdrs and hdrs.get(k)}
-        if exc.code in NO_RETRY_UPSTREAM_STATUSES:
-            extra["x-should-retry"] = "false"
-        ctype = hdrs.get("content-type", "application/json") if hdrs else "application/json"
-        return exc.code, exc.read(), ctype, extra
     except (URLError, OSError, http.client.HTTPException) as exc:
-        reason = exc.reason if isinstance(exc, URLError) else exc
-        if isinstance(reason, SAFE_TO_RETRY_ERRORS):
-            return 502, _error_body(f"proxy: upstream unreachable: {reason}"), "application/json", {}
-        # Timeout or reset after the request was sent: the provider may still
-        # be running it, so tell the harness not to resend.
-        status = 504 if isinstance(reason, TimeoutError) else 502
-        return status, _error_body(f"proxy: {exc}"), "application/json", {"x-should-retry": "false"}
+        return _transport_error_result(exc)
 
 
 class _Flight:
@@ -890,18 +1023,7 @@ def _forward_once(path: str, body: bytes, headers: dict[str, str], tool_names: s
 
 
 def _stream_failure(exc: Exception) -> Result:
-    if isinstance(exc, HTTPError):
-        hdrs = exc.headers
-        extra = {k: hdrs[k] for k in ("retry-after", "x-should-retry") if hdrs and hdrs.get(k)}
-        if exc.code in NO_RETRY_UPSTREAM_STATUSES:
-            extra["x-should-retry"] = "false"
-        ctype = hdrs.get("content-type", "application/json") if hdrs else "application/json"
-        return exc.code, exc.read(), ctype, extra
-    reason = exc.reason if isinstance(exc, URLError) else exc
-    if isinstance(reason, SAFE_TO_RETRY_ERRORS):
-        return 502, _error_body(f"proxy: upstream unreachable: {reason}"), "application/json", {}
-    status = 504 if isinstance(reason, TimeoutError) else 502
-    return status, _error_body(f"proxy: {exc}"), "application/json", {"x-should-retry": "false"}
+    return _transport_error_result(exc)
 
 
 def _stream_forward_once(
@@ -1054,6 +1176,7 @@ class Handler(BaseHTTPRequestHandler):
                         "dsml_counts": counts,
                         "early_eof_marker": True,
                         "request_reference": True,
+                        "upload_recovery": True,
                         "dedup": CONFIG.dedup,
                         "upstream_timeout_s": CONFIG.upstream_timeout,
                     }
