@@ -2,6 +2,15 @@
 
 The Fexor package version is `2.1.312`. Development builds also include a date and Git revision. See the [README](README.md) for current commands and the [profile guide](docs/FLASH-CACHE.md) for current defaults.
 
+## 2026-12-23
+
+### Proxy upload-error recovery
+
+- Recover early upstream HTTP error responses (such as `413`, `429`, `502` or `503`) when the upstream closes a connection mid-upload instead of discarding them as `502 proxy: <urlopen error [Errno 32] Broken pipe>`.
+- Retry confirmed pre-delivery send drops (`BrokenPipeError`, `ConnectionResetError`, `ConnectionAbortedError`, `ssl.SSLEOFError` before the request finishes writing with no HTTP response) at most once on a fresh connection, never after the full request has been sent.
+- Emit `x-should-retry: true` on persistent pre-delivery and pre-connect (`ConnectionRefusedError`, DNS) `502` responses so Flash `uncertainGeneration()` retry policy honors them, while keeping post-send resets and timeouts strictly `x-should-retry: false`.
+- Expose `upload_recovery: true` on `/health`, close `HTTPError` streams deterministically, and add four regression tests covering early response recovery, single pre-delivery retry, retryable pre-connect signaling and non-retryable post-send resets (32 proxy tests total, verified on macOS alongside cache, wire, launcher and compiled loopback suites).
+
 ## 2026-12-20
 
 ### Flash response repair

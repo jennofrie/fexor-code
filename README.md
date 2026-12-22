@@ -152,7 +152,7 @@ bun test src/services/workflows/engine.test.ts
 python3 -B trials/workflow_loopback.py  # Unix launcher after a full build
 ```
 
-The [December 20 checks](docs/HARNESS.md#dsml-repair-verification) passed **28 proxy tests per platform** on macOS, Ubuntu and Windows 11. All three full development builds booted. The Mac passed 196 Bun tests. Ubuntu passed 195 with one existing Bubblewrap failure. The Windows run covered the proxy, launcher and compiled loopback cases. No paid inference was used.
+The [December 20 checks](docs/HARNESS.md#dsml-repair-verification) passed **28 proxy tests per platform** on macOS, Ubuntu and Windows 11. All three full development builds booted. The Mac passed 196 Bun tests. Ubuntu passed 195 with one existing Bubblewrap failure. The Windows run covered the proxy, launcher and compiled loopback cases. On December 23 the proxy upload-recovery update passed **32 proxy tests**, `cache.ts`, `wire.ts`, 13 launcher tests and compiled loopback checks on macOS. No paid inference was used.
 
 ## Search, context and voice
 
